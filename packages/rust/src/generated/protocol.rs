@@ -4,6 +4,7 @@
 use serde::{Serialize, Deserialize};
 
 pub type RunnerHandlerKey = String;
+pub type RunnerLabelSet = Vec<String>;
 
 /// Takes on a delivery Tron pushed with `work`. Send it straight away,
 /// before the delivery's `accept_deadline`. Tron answers `accepted` or
@@ -236,6 +237,10 @@ pub struct RunnerAnnouncement {
     /// 128 unique keys, each 1–128 bytes and matching
     /// `[A-Za-z0-9][A-Za-z0-9_.-]*`.
     pub handler_keys: Vec<String>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub labels: Option<Vec<String>>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
 

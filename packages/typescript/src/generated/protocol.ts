@@ -4,6 +4,8 @@
 /**
  * Stable, validated name of a runner handler.  Handler keys are durable job
  * configuration, rather than a free-form label inferred from live sessions.
+ *
+ * A key-unique, deterministically ordered set of runner labels.
  */
 type RunnerHandlerKey = string;
 
@@ -179,6 +181,7 @@ export interface RunnerAnnouncement {
      * `[A-Za-z0-9][A-Za-z0-9_.-]*`.
      */
     handler_keys:      string[];
+    labels?:           string[];
     protocol_version?: RunnerProtocolVersion | null;
     /**
      * Optional runner implementation version, retained as display metadata;
@@ -957,6 +960,14 @@ export class Convert {
         return JSON.stringify(uncast(value, ""), null, 2);
     }
 
+    public static toRunnerLabelSet(json: string): string[] {
+        return cast(JSON.parse(json), a(""));
+    }
+
+    public static runnerLabelSetToJson(value: string[]): string {
+        return JSON.stringify(uncast(value, a("")), null, 2);
+    }
+
     public static toRunnerProtocolVersion(json: string): RunnerProtocolVersion {
         return cast(JSON.parse(json), r("RunnerProtocolVersion"));
     }
@@ -1237,6 +1248,7 @@ const typeMap: any = {
         { json: "concurrency_capacity", js: "concurrency_capacity", typ: u(undefined, 0) },
         { json: "display_name", js: "display_name", typ: u(undefined, u(null, "")) },
         { json: "handler_keys", js: "handler_keys", typ: a("") },
+        { json: "labels", js: "labels", typ: u(undefined, a("")) },
         { json: "protocol_version", js: "protocol_version", typ: u(undefined, u(r("RunnerProtocolVersion"), null)) },
         { json: "runner_version", js: "runner_version", typ: u(undefined, u(null, "")) },
         { json: "sdk_version", js: "sdk_version", typ: u(undefined, u(null, "")) },

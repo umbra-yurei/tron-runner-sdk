@@ -371,6 +371,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organization-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the members available to email notification channels. Personal
+         *     context has no organization members and deliberately returns an empty
+         *     collection.
+         */
+        get: operations["listOrganizationMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public/jobs/{public_id}": {
         parameters: {
             query?: never;
@@ -628,7 +649,7 @@ export interface components {
          *     enum, not a bare string, so clients match on a value the compiler knows.
          * @enum {string}
          */
-        ApiErrorCode: "not_found" | "job_deleted" | "invalid_acting_org" | "forbidden" | "org_membership_unavailable" | "tron_feature_disabled" | "tron_feature_unavailable" | "mcp_unavailable" | "invalid_mcp_request" | "unknown_mcp_tool" | "invalid_job_configuration" | "invalid_notification_rule" | "blocked_webhook_target" | "invalid_worker_api_key_request" | "invalid_admin_usage_range" | "admin_scope_counts_too_large" | "test_event_needs_webhook_job" | "invalid_run_search" | "invalid_timing_range" | "timing_range_too_large" | "credential_generation_failed" | "webhook_signing_secret_unavailable" | "webhook_signing_secret_conflict" | "live_job_limit_reached" | "database_unavailable";
+        ApiErrorCode: "not_found" | "job_deleted" | "invalid_acting_org" | "forbidden" | "org_membership_unavailable" | "organization_members_unavailable" | "tron_feature_disabled" | "tron_feature_unavailable" | "mcp_unavailable" | "invalid_mcp_request" | "unknown_mcp_tool" | "invalid_job_configuration" | "invalid_notification_rule" | "blocked_webhook_target" | "invalid_worker_api_key_request" | "invalid_admin_usage_range" | "admin_scope_counts_too_large" | "test_event_needs_webhook_job" | "invalid_run_search" | "invalid_timing_range" | "timing_range_too_large" | "credential_generation_failed" | "webhook_signing_secret_unavailable" | "webhook_signing_secret_conflict" | "live_job_limit_reached" | "database_unavailable";
         /**
          * @description How the backend authenticates requests.
          *
@@ -718,6 +739,11 @@ export interface components {
         HandlerCapability: {
             /** Format: int32 */
             connected_session_count: number;
+            /**
+             * Format: int32
+             * @description Handler-capable sessions whose effective labels satisfy the request.
+             */
+            eligible_session_count: number;
             handler_key: components["schemas"]["RunnerHandlerKey"];
         };
         /** @description Body of `GET /api/health`. */
@@ -820,6 +846,8 @@ export interface components {
             name: string;
             /** @description What to do when an occurrence is due while an earlier run is active. */
             overlap_policy?: components["schemas"]["OverlapPolicy"];
+            /** @description Labels a runner must announce to be eligible for this runner job. */
+            required_labels?: components["schemas"]["RunnerLabelSet"];
             /**
              * @description Attempts, backoff and retryable failures for runner deliveries. Omitted
              *     means no retries.
@@ -878,6 +906,7 @@ export interface components {
              *     public only while `visibility` is `public`.
              */
             public_id: string;
+            required_labels: components["schemas"]["RunnerLabelSet"];
             retry_policy: components["schemas"]["RetryPolicy"];
             schedule: components["schemas"]["JobSchedule"];
             target: components["schemas"]["JobTarget"];
@@ -1027,6 +1056,11 @@ export interface components {
             /** @enum {string} */
             kind: "legacy";
             /**
+             * @description Effective labels. Compatibility sessions that did not announce
+             *     have none.
+             */
+            labels: components["schemas"]["RunnerLabelSet"];
+            /**
              * Format: uuid
              * @description Unique live WebSocket connection identifier.
              */
@@ -1053,6 +1087,8 @@ export interface components {
             handler_keys: components["schemas"]["RunnerHandlerKey"][];
             /** @enum {string} */
             kind: "announced";
+            /** @description Effective labels announced by this session. */
+            labels: components["schemas"]["RunnerLabelSet"];
             protocol_version?: null | components["schemas"]["RunnerProtocolVersion"];
             /** @description Optional implementation version supplied by the runner. */
             runner_version?: string | null;
@@ -1201,6 +1237,12 @@ export interface components {
          *     sanitised individually at each place it is later used.
          */
         OrgId: string;
+        /** @description One active member of the organization selected by `X-Cruma-Org`. */
+        OrganizationMemberResponse: {
+            email: string;
+            name: string;
+            subject: string;
+        };
         /** @enum {string} */
         OverlapPolicy: "allow" | "skip" | "queue_one";
         /** @enum {string} */
@@ -1644,6 +1686,11 @@ export interface components {
              *     `[A-Za-z0-9][A-Za-z0-9_.-]*`.
              */
             handler_keys: components["schemas"]["RunnerHandlerKey"][];
+            /**
+             * @description Labels this session elects to carry. They must be a subset of the
+             *     authenticated worker key's allowed labels. Omitted means no labels.
+             */
+            labels?: components["schemas"]["RunnerLabelSet"];
             protocol_version?: null | components["schemas"]["RunnerProtocolVersion"];
             /**
              * @description Optional runner implementation version, retained as display metadata;
@@ -1674,6 +1721,9 @@ export interface components {
             /** @description Optional human-readable name the runner announced for itself. */
             display_name?: string | null;
             handler_keys: components["schemas"]["RunnerHandlerKey"][];
+            labels: components["schemas"]["RunnerLabelSet"];
+            /** @description Required labels absent from this session's effective labels. */
+            missing_required_labels: components["schemas"]["RunnerLabelSet"];
             /**
              * @description True when this session is legacy, lacks a handler announced by a peer,
              *     or declares an older SDK/protocol version than a peer.
@@ -1694,6 +1744,8 @@ export interface components {
          *     configuration, rather than a free-form label inferred from live sessions.
          */
         RunnerHandlerKey: string;
+        /** @description A key-unique, deterministically ordered set of runner labels. */
+        RunnerLabelSet: string[];
         /** @description Frames a runner sends to Tron. */
         RunnerMessage: {
             /**
@@ -2027,6 +2079,8 @@ export interface components {
         };
         /** @description Body of `POST /api/worker-api-keys`. */
         WorkerApiKeyRequest: {
+            /** @description The labels runners authenticated by this key may announce. */
+            allowed_labels?: components["schemas"]["RunnerLabelSet"];
             /** @description A label for the owner to recognise the worker by; not secret. */
             name: string;
         };
@@ -2035,6 +2089,7 @@ export interface components {
          *     token, its salt and its digest are never part of this shape.
          */
         WorkerApiKeyResponse: {
+            allowed_labels: components["schemas"]["RunnerLabelSet"];
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
@@ -4266,6 +4321,53 @@ export interface operations {
             };
         };
     };
+    listOrganizationMembers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The organization the caller is acting in. Omit it entirely for personal context. The caller must be an active member of the named organization: a non-member (or a service principal) is refused with 403, and a membership check that cannot be completed with 503. */
+                "x-cruma-org"?: components["schemas"]["OrgId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Members of the acting organization */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationMemberResponse"][];
+                };
+            };
+            /**
+             * @description The caller is not an active member of the organization named by
+             *     X-Cruma-Org, or is a service principal, which gets no organization access
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /**
+             * @description Membership of the named organization could not be determined, so the
+             *     request was refused
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     getPublicJob: {
         parameters: {
             query?: never;
@@ -4309,7 +4411,10 @@ export interface operations {
     };
     listRunnerCapabilities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Labels a session must effectively carry to be eligible in this response. */
+                required_labels?: components["schemas"]["RunnerLabelSet"];
+            };
             header?: {
                 /** @description The organization the caller is acting in. Omit it entirely for personal context. The caller must be an active member of the named organization: a non-member (or a service principal) is refused with 403, and a membership check that cannot be completed with 503. */
                 "x-cruma-org"?: components["schemas"]["OrgId"];
