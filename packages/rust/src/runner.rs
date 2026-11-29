@@ -195,6 +195,7 @@ impl RunnerBuilder {
             concurrency_capacity: Some(self.concurrency_capacity),
             display_name: self.display_name,
             handler_keys: handlers.keys().cloned().collect(),
+            labels: None,
             protocol_version: Some(SUPPORTED_PROTOCOL),
             runner_version: self.runner_version,
             sdk_version: Some(SDK_VERSION.to_owned()),
