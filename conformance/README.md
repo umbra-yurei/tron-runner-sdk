@@ -58,7 +58,7 @@ connection; handler-filtered delivery; two handlers on one runner each receiving
 Tron sends a runner at once, or any other part of Tron's capacity-aware dispatch.
 
 Not covered black-box: `unknown_delivery` (either direction) and `already_resolved`, which an SDK cannot provoke
-against Tron without forging frames; Tron's own `backend/tests/runner_protocol.rs` covers them.
+against Tron without forging frames; Tron's own `backend/tests/it/runner_protocol.rs` suite covers them.
 
 ## Writing an adapter
 
