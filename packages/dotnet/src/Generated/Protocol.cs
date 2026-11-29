@@ -199,6 +199,10 @@ namespace Cruma.Tron.Runner.Generated
         [JsonPropertyName("handler_keys")]
         public List<string> HandlerKeys { get; set; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("labels")]
+        public List<string> Labels { get; set; }
+
         [JsonPropertyName("protocol_version")]
         public RunnerProtocolVersionEnum? ProtocolVersion { get; set; }
 
@@ -1033,6 +1037,11 @@ namespace Cruma.Tron.Runner.Generated
         public static string FromJson(string json) => JsonSerializer.Deserialize<string>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
+    public class RunnerLabelSet
+    {
+        public static List<string> FromJson(string json) => JsonSerializer.Deserialize<List<string>>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
     public class RunnerProtocolVersion
     {
         public static RunnerProtocolVersionEnum FromJson(string json) => JsonSerializer.Deserialize<RunnerProtocolVersionEnum>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1126,6 +1135,7 @@ namespace Cruma.Tron.Runner.Generated
         public static string ToJson(this RunnerFrameKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this RunnerFrameTag self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this string self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this List<string> self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this RunnerProtocolVersionEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this SecretStoreConfig self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this SecretStoreKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);

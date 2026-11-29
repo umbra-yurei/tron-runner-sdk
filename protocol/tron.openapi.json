@@ -2715,6 +2715,64 @@
         ]
       }
     },
+    "/api/organization-members": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the members available to email notification channels. Personal\ncontext has no organization members and deliberately returns an empty\ncollection.",
+        "operationId": "listOrganizationMembers",
+        "parameters": [
+          {
+            "name": "x-cruma-org",
+            "in": "header",
+            "description": "The organization the caller is acting in. Omit it entirely for personal context. The caller must be an active member of the named organization: a non-member (or a service principal) is refused with 403, and a membership check that cannot be completed with 503.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Members of the acting organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrganizationMemberResponse"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an active member of the organization named by\nX-Cruma-Org, or is a service principal, which gets no organization access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Membership of the named organization could not be determined, so the\nrequest was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "zitadel_bearer": []
+          }
+        ]
+      }
+    },
     "/api/public/jobs/{public_id}": {
       "get": {
         "tags": [],
@@ -2771,6 +2829,16 @@
         "tags": [],
         "operationId": "listRunnerCapabilities",
         "parameters": [
+          {
+            "name": "required_labels",
+            "in": "query",
+            "description": "Labels a session must effectively carry to be eligible in this response.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunnerLabelSet"
+            },
+            "style": "pipeDelimited"
+          },
           {
             "name": "x-cruma-org",
             "in": "header",
@@ -3593,6 +3661,7 @@
           "invalid_acting_org",
           "forbidden",
           "org_membership_unavailable",
+          "organization_members_unavailable",
           "tron_feature_disabled",
           "tron_feature_unavailable",
           "mcp_unavailable",
@@ -3807,12 +3876,19 @@
         "type": "object",
         "required": [
           "handler_key",
-          "connected_session_count"
+          "connected_session_count",
+          "eligible_session_count"
         ],
         "properties": {
           "connected_session_count": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "eligible_session_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Handler-capable sessions whose effective labels satisfy the request.",
             "minimum": 0
           },
           "handler_key": {
@@ -4153,6 +4229,10 @@
             "$ref": "#/components/schemas/OverlapPolicy",
             "description": "What to do when an occurrence is due while an earlier run is active."
           },
+          "required_labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet",
+            "description": "Labels a runner must announce to be eligible for this runner job."
+          },
           "retry_policy": {
             "$ref": "#/components/schemas/RetryPolicy",
             "description": "Attempts, backoff and retryable failures for runner deliveries. Omitted\nmeans no retries."
@@ -4198,6 +4278,7 @@
           "effective_miss_grace_seconds",
           "delivery_mode",
           "retry_policy",
+          "required_labels",
           "visibility",
           "public_id",
           "created_at",
@@ -4278,6 +4359,9 @@
             "type": "string",
             "format": "uuid",
             "description": "The identifier of the job's public page. It identifies the job to the\npublic only while `visibility` is `public`."
+          },
+          "required_labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet"
           },
           "retry_policy": {
             "$ref": "#/components/schemas/RetryPolicy"
@@ -4649,6 +4733,7 @@
               "worker_api_key_id",
               "concurrency_capacity",
               "current_load",
+              "labels",
               "kind"
             ],
             "properties": {
@@ -4669,6 +4754,10 @@
                   "legacy"
                 ]
               },
+              "labels": {
+                "$ref": "#/components/schemas/RunnerLabelSet",
+                "description": "Effective labels. Compatibility sessions that did not announce\nhave none."
+              },
               "session_id": {
                 "type": "string",
                 "format": "uuid",
@@ -4688,6 +4777,7 @@
               "session_id",
               "worker_api_key_id",
               "handler_keys",
+              "labels",
               "concurrency_capacity",
               "current_load",
               "kind"
@@ -4723,6 +4813,10 @@
                 "enum": [
                   "announced"
                 ]
+              },
+              "labels": {
+                "$ref": "#/components/schemas/RunnerLabelSet",
+                "description": "Effective labels announced by this session."
               },
               "protocol_version": {
                 "oneOf": [
@@ -5144,6 +5238,26 @@
       "OrgId": {
         "type": "string",
         "description": "An organization identifier, as named by the caller via the\n[`X_CRUMA_ORG`] header.\n\nThis value reaches logs and (eventually) database lookups, so it is\nconstrained to an opaque identifier charset at the edge -- ASCII\nalphanumerics, `-`, and `_` only -- via [`FromStr`], rather than being\nsanitised individually at each place it is later used."
+      },
+      "OrganizationMemberResponse": {
+        "type": "object",
+        "description": "One active member of the organization selected by `X-Cruma-Org`.",
+        "required": [
+          "subject",
+          "name",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
       },
       "OverlapPolicy": {
         "type": "string",
@@ -6118,6 +6232,10 @@
             },
             "description": "Stable handler keys the runner can execute. The set must contain 1 to\n128 unique keys, each 1–128 bytes and matching\n`[A-Za-z0-9][A-Za-z0-9_.-]*`."
           },
+          "labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet",
+            "description": "Labels this session elects to carry. They must be a subset of the\nauthenticated worker key's allowed labels. Omitted means no labels."
+          },
           "protocol_version": {
             "oneOf": [
               {
@@ -6180,6 +6298,8 @@
           "worker_api_key_id",
           "worker_api_key_name",
           "handler_keys",
+          "labels",
+          "missing_required_labels",
           "out_of_date"
         ],
         "properties": {
@@ -6195,6 +6315,13 @@
             "items": {
               "$ref": "#/components/schemas/RunnerHandlerKey"
             }
+          },
+          "labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet"
+          },
+          "missing_required_labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet",
+            "description": "Required labels absent from this session's effective labels."
           },
           "out_of_date": {
             "type": "boolean",
@@ -6239,6 +6366,13 @@
       "RunnerHandlerKey": {
         "type": "string",
         "description": "Stable, validated name of a runner handler.  Handler keys are durable job\nconfiguration, rather than a free-form label inferred from live sessions."
+      },
+      "RunnerLabelSet": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "A key-unique, deterministically ordered set of runner labels."
       },
       "RunnerMessage": {
         "oneOf": [
@@ -7095,6 +7229,10 @@
           "name"
         ],
         "properties": {
+          "allowed_labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet",
+            "description": "The labels runners authenticated by this key may announce."
+          },
           "name": {
             "type": "string",
             "description": "A label for the owner to recognise the worker by; not secret."
@@ -7108,9 +7246,13 @@
           "id",
           "name",
           "status",
-          "created_at"
+          "created_at",
+          "allowed_labels"
         ],
         "properties": {
+          "allowed_labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"

@@ -357,6 +357,10 @@
             },
             "description": "Stable handler keys the runner can execute. The set must contain 1 to\n128 unique keys, each 1–128 bytes and matching\n`[A-Za-z0-9][A-Za-z0-9_.-]*`."
           },
+          "labels": {
+            "$ref": "#/components/schemas/RunnerLabelSet",
+            "description": "Labels this session elects to carry. They must be a subset of the\nauthenticated worker key's allowed labels. Omitted means no labels."
+          },
           "protocol_version": {
             "oneOf": [
               {
@@ -388,6 +392,13 @@
       "RunnerHandlerKey": {
         "type": "string",
         "description": "Stable, validated name of a runner handler.  Handler keys are durable job\nconfiguration, rather than a free-form label inferred from live sessions."
+      },
+      "RunnerLabelSet": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "A key-unique, deterministically ordered set of runner labels."
       },
       "RunnerMessage": {
         "oneOf": [

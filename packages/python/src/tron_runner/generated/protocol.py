@@ -355,6 +355,7 @@ class RunnerAnnouncement:
     """Optional human-readable name shown to the owner; a supplied value is
     non-blank and at most 128 bytes long.
     """
+    labels: Optional[List[str]] = None
     protocol_version: Optional[RunnerProtocolVersion] = None
     runner_version: Optional[str] = None
     """Optional runner implementation version, retained as display metadata;
@@ -372,10 +373,11 @@ class RunnerAnnouncement:
         handler_keys = from_list(from_str, obj.get("handler_keys"))
         concurrency_capacity = from_union([from_int, from_none], obj.get("concurrency_capacity"))
         display_name = from_union([from_none, from_str], obj.get("display_name"))
+        labels = from_union([lambda x: from_list(from_str, x), from_none], obj.get("labels"))
         protocol_version = from_union([from_none, RunnerProtocolVersion], obj.get("protocol_version"))
         runner_version = from_union([from_none, from_str], obj.get("runner_version"))
         sdk_version = from_union([from_none, from_str], obj.get("sdk_version"))
-        return RunnerAnnouncement(handler_keys, concurrency_capacity, display_name, protocol_version, runner_version, sdk_version)
+        return RunnerAnnouncement(handler_keys, concurrency_capacity, display_name, labels, protocol_version, runner_version, sdk_version)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -384,6 +386,8 @@ class RunnerAnnouncement:
             result["concurrency_capacity"] = from_union([from_int, from_none], self.concurrency_capacity)
         if self.display_name is not None:
             result["display_name"] = from_union([from_none, from_str], self.display_name)
+        if self.labels is not None:
+            result["labels"] = from_union([lambda x: from_list(from_str, x), from_none], self.labels)
         if self.protocol_version is not None:
             result["protocol_version"] = from_union([from_none, lambda x: to_enum(RunnerProtocolVersion, x)], self.protocol_version)
         if self.runner_version is not None:
@@ -1625,6 +1629,14 @@ def runner_handler_key_from_dict(s: Any) -> str:
 
 def runner_handler_key_to_dict(x: str) -> Any:
     return from_str(x)
+
+
+def runner_label_set_from_dict(s: Any) -> List[str]:
+    return from_list(from_str, s)
+
+
+def runner_label_set_to_dict(x: List[str]) -> Any:
+    return from_list(from_str, x)
 
 
 def runner_protocol_version_from_dict(s: Any) -> RunnerProtocolVersion:

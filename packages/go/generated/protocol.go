@@ -417,6 +417,18 @@ func (r *RunnerHandlerKey) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
+type RunnerLabelSet []string
+
+func UnmarshalRunnerLabelSet(data []byte) (RunnerLabelSet, error) {
+	var r RunnerLabelSet
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *RunnerLabelSet) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
 func UnmarshalRunnerProtocolVersion(data []byte) (RunnerProtocolVersion, error) {
 	var r RunnerProtocolVersion
 	err := json.Unmarshal(data, &r)
@@ -606,6 +618,7 @@ type RunnerAnnouncement struct {
 	// 128 unique keys, each 1–128 bytes and matching                                                                  
 	// `[A-Za-z0-9][A-Za-z0-9_.-]*`.                                                                                   
 	HandlerKeys                                                                                 []string               `json:"handler_keys"`
+	Labels                                                                                      []string               `json:"labels,omitempty"`
 	ProtocolVersion                                                                             *RunnerProtocolVersion `json:"protocol_version,omitempty"`
 	// Optional runner implementation version, retained as display metadata;                                           
 	// a supplied value is non-blank and at most 128 bytes long.                                                       
