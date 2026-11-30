@@ -276,6 +276,14 @@ class AdapterEventTag:
         return result
 
 
+class AdapterCapability(Enum):
+    """An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+    run only for adapters that declare it and are reported as skipped by capability for the
+    rest. `labels`: the SDK takes runner labels and announces them (`StartCommand.labels`).
+    """
+    LABELS = "labels"
+
+
 @dataclass
 class AdapterRegistration:
     """One SDK adapter the conformance runner can drive."""
@@ -294,6 +302,8 @@ class AdapterRegistration:
     A compiled SDK builds its adapter here so `command` runs the binary itself: a wrapper
     such as `go run` would leave an orphan child behind when the harness kills the adapter.
     """
+    capabilities: Optional[List[AdapterCapability]] = None
+    """Optional SDK features this adapter supports. Omitted means none."""
 
     @staticmethod
     def from_dict(obj: Any) -> 'AdapterRegistration':
@@ -302,7 +312,8 @@ class AdapterRegistration:
         cwd = from_str(obj.get("cwd"))
         name = from_str(obj.get("name"))
         build = from_union([lambda x: from_list(from_str, x), from_none], obj.get("build"))
-        return AdapterRegistration(command, cwd, name, build)
+        capabilities = from_union([lambda x: from_list(AdapterCapability, x), from_none], obj.get("capabilities"))
+        return AdapterRegistration(command, cwd, name, build, capabilities)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -311,6 +322,8 @@ class AdapterRegistration:
         result["name"] = from_str(self.name)
         if self.build is not None:
             result["build"] = from_union([lambda x: from_list(from_str, x), from_none], self.build)
+        if self.capabilities is not None:
+            result["capabilities"] = from_union([lambda x: from_list(lambda x: to_enum(AdapterCapability, x), x), from_none], self.capabilities)
         return result
 
 
@@ -1141,6 +1154,11 @@ class StartCommand:
 
     type: StartCommandType
     display_name: Optional[str] = None
+    labels: Optional[List[str]] = None
+    """Labels the SDK announces on every connection, passed to the SDK's labels option. Omitted
+    means the SDK is not given the option, so it announces no labels. Only sent to adapters
+    registered with the `labels` capability.
+    """
     runner_version: Optional[str] = None
 
     @staticmethod
@@ -1153,8 +1171,9 @@ class StartCommand:
         tron_url = from_str(obj.get("tron_url"))
         type = StartCommandType(obj.get("type"))
         display_name = from_union([from_none, from_str], obj.get("display_name"))
+        labels = from_union([lambda x: from_list(from_str, x), from_none], obj.get("labels"))
         runner_version = from_union([from_none, from_str], obj.get("runner_version"))
-        return StartCommand(concurrency_capacity, handlers, secret_store, token, tron_url, type, display_name, runner_version)
+        return StartCommand(concurrency_capacity, handlers, secret_store, token, tron_url, type, display_name, labels, runner_version)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -1166,6 +1185,8 @@ class StartCommand:
         result["type"] = to_enum(StartCommandType, self.type)
         if self.display_name is not None:
             result["display_name"] = from_union([from_none, from_str], self.display_name)
+        if self.labels is not None:
+            result["labels"] = from_union([lambda x: from_list(from_str, x), from_none], self.labels)
         if self.runner_version is not None:
             result["runner_version"] = from_union([from_none, from_str], self.runner_version)
         return result
@@ -1341,6 +1362,14 @@ def accepted_frame_from_dict(s: Any) -> AcceptedFrame:
 
 def accepted_frame_to_dict(x: AcceptedFrame) -> Any:
     return to_class(AcceptedFrame, x)
+
+
+def adapter_capability_from_dict(s: Any) -> AdapterCapability:
+    return AdapterCapability(s)
+
+
+def adapter_capability_to_dict(x: AdapterCapability) -> Any:
+    return to_enum(AdapterCapability, x)
 
 
 def adapter_command_kind_from_dict(s: Any) -> AdapterCommandKind:

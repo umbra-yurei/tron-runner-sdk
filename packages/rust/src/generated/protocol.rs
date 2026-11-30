@@ -193,6 +193,10 @@ pub struct AdapterRegistration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<Vec<String>>,
 
+    /// Optional SDK features this adapter supports. Omitted means none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<AdapterCapability>>,
+
     /// Program and arguments, run from `cwd`.
     pub command: Vec<String>,
 
@@ -201,6 +205,15 @@ pub struct AdapterRegistration {
 
     /// Name used by `--adapter` and in the report.
     pub name: String,
+}
+
+/// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+/// run only for adapters that declare it and are reported as skipped by capability for the
+/// rest. `labels`: the SDK takes runner labels and announces them (`StartCommand.labels`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdapterCapability {
+    Labels,
 }
 
 /// Optional, at most once per connection, after `authenticated`: declares
@@ -718,6 +731,12 @@ pub struct StartCommand {
     pub display_name: Option<String>,
 
     pub handlers: Vec<HandlerScript>,
+
+    /// Labels the SDK announces on every connection, passed to the SDK's labels option. Omitted
+    /// means the SDK is not given the option, so it announces no labels. Only sent to adapters
+    /// registered with the `labels` capability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
 

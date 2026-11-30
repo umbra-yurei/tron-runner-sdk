@@ -38,6 +38,11 @@ await runner.stop(); // finish in-flight work, report it, then close
   doubling, capped at 5 s), authenticating and announcing again; `connected` is emitted for every new session.
 - **Announces** the registered handler keys, the capacity, the optional display name and runner version, the SDK
   version and the protocol version it was generated for (`PROTOCOL_VERSION`).
+- **Carries labels** when you pass `labels` (for example `labels: ["env=prod"]`). They are announced on the first
+  connection and again on every reconnect. Tron only delivers a job that requires labels to a runner carrying all of
+  them. Each label must be one the worker key allows: Tron refuses an announcement with any other label, and `start()`
+  rejects with an `AnnouncementRejectedError` whose `reason` is `invalid_announcement`. Without `labels` the runner
+  announces no labels and only receives jobs that require none.
 - **Accepts on delivery**, before running the handler, so the accept deadline is met. A refusal is an
   `AcceptRefusedError` (with the closed `reason`) on the `error` event and the handler is not run.
 - **Persists the delivery secret** through a `SecretStore` before the handler starts, and deletes it once Tron

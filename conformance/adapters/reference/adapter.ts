@@ -212,6 +212,7 @@ class Runner {
           protocol_version: PROTOCOL_VERSION,
           runner_version: this.config.runner_version,
           sdk_version: SDK_VERSION,
+          ...(this.config.labels === undefined ? {} : { labels: this.config.labels }),
         },
       }),
     );
