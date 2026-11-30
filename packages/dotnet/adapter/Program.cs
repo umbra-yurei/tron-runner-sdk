@@ -85,6 +85,7 @@ async Task<RunnerClient> StartAsync(StartCommand command)
         ConcurrencyCapacity = (int)command.ConcurrencyCapacity,
         DisplayName = command.DisplayName,
         RunnerVersion = command.RunnerVersion,
+        Labels = command.Labels,
         SecretStore = store,
     });
     foreach (var script in command.Handlers)

@@ -34,6 +34,7 @@ public sealed class RunnerClient : IAsyncDisposable
     private volatile bool stopping;
     private bool connectedOnce;
     private TimeSpan reconnectDelay;
+    private readonly IReadOnlyList<string>? labels;
 
     /// <summary>Creates a runner; register handlers with <see cref="Handle"/>, then call <see cref="ConnectAsync"/>.</summary>
     public RunnerClient(RunnerClientOptions options)
@@ -50,6 +51,7 @@ public sealed class RunnerClient : IAsyncDisposable
                 ?? throw new ArgumentException("either SecretStore or SecretDirectory is required", nameof(options)));
         channelUri = ChannelUriFor(options.TronUrl);
         reconnectDelay = options.ReconnectInitialDelay;
+        labels = options.Labels?.ToArray();
     }
 
     /// <summary>The semantic version of this package, announced to Tron.</summary>
@@ -458,6 +460,7 @@ public sealed class RunnerClient : IAsyncDisposable
                 ConcurrencyCapacity = options.ConcurrencyCapacity,
                 DisplayName = options.DisplayName,
                 HandlerKeys = handlers.Keys.Order(StringComparer.Ordinal).ToList(),
+                Labels = labels?.ToList(),
                 ProtocolVersion = SupportedProtocolVersion,
                 RunnerVersion = options.RunnerVersion,
                 SdkVersion = SdkVersion,

@@ -576,3 +576,124 @@ public sealed class HandlerRoutingTests : IAsyncLifetime
         endOfMessage: true,
         default);
 }
+
+public sealed class LabelAnnouncementTests : IAsyncLifetime
+{
+    private readonly HttpListener listener = new();
+    private Uri tronUrl = null!;
+
+    public Task InitializeAsync()
+    {
+        var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        tronUrl = new Uri($"http://127.0.0.1:{port}");
+        return Task.CompletedTask;
+    }
+
+    public Task DisposeAsync()
+    {
+        listener.Stop();
+        listener.Close();
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task LabelsAreAnnouncedOnTheFirstConnectAndAgainAfterAReconnect()
+    {
+        var given = new List<string> { "env=prod", "region=eu" };
+        // Serve two sessions: the first is closed by "Tron" after it is announced, forcing a reconnect.
+        var server = Task.Run(async () =>
+        {
+            var first = await AnnounceOnceAsync(closeAfter: true);
+            var second = await AnnounceOnceAsync(closeAfter: false);
+            return (first, second);
+        });
+
+        await using var runner = NewRunner(given);
+        // Changing the caller's list after construction must not change what is announced.
+        given.Add("late=added");
+        await runner.ConnectAsync();
+        var (firstAnnounce, secondAnnounce) = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Equal(new[] { "env=prod", "region=eu" }, firstAnnounce.Announcement.Labels);
+        Assert.Equal(new[] { "env=prod", "region=eu" }, secondAnnounce.Announcement.Labels);
+    }
+
+    [Fact]
+    public async Task NoLabelsLeavesTheFieldOutOfTheAnnouncement()
+    {
+        var server = Task.Run(() => AnnounceRawOnceAsync());
+
+        await using var runner = NewRunner(labels: null);
+        await runner.ConnectAsync();
+        var raw = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        var announcement = AnnounceFrame.FromJson(raw).Announcement;
+        Assert.Null(announcement.Labels);
+        Assert.DoesNotContain("\"labels\"", raw);
+    }
+
+    private RunnerClient NewRunner(IReadOnlyList<string>? labels)
+    {
+        var runner = new RunnerClient(new RunnerClientOptions
+        {
+            TronUrl = tronUrl,
+            Token = "label-key",
+            SecretStore = new NoSecrets(),
+            Labels = labels,
+            ReconnectInitialDelay = TimeSpan.FromMilliseconds(10),
+        });
+        runner.Handle("h", (_, _) => Task.FromResult(Outcome.Ok("ok")));
+        return runner;
+    }
+
+    private async Task<AnnounceFrame> AnnounceOnceAsync(bool closeAfter) =>
+        AnnounceFrame.FromJson(await AnnounceRawOnceAsync(closeAfter));
+
+    private async Task<string> AnnounceRawOnceAsync(bool closeAfter = false)
+    {
+        var context = await listener.GetContextAsync();
+        var ws = (await context.AcceptWebSocketAsync(null)).WebSocket;
+        await ReadAsync(ws);
+        await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
+        var announce = await ReadAsync(ws);
+        await WriteAsync(ws, new AnnouncedFrame { Type = AnnouncedFrameType.Announced });
+        if (closeAfter)
+        {
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "reconnect please", default);
+            ws.Dispose();
+        }
+
+        return announce;
+    }
+
+    private static async Task<string> ReadAsync(WebSocket ws)
+    {
+        var buffer = new byte[16 * 1024];
+        var received = await ws.ReceiveAsync(buffer, default);
+        return Encoding.UTF8.GetString(buffer, 0, received.Count);
+    }
+
+    private static Task WriteAsync(WebSocket ws, object frame) => ws.SendAsync(
+        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(frame, frame.GetType(), Converter.Settings)),
+        WebSocketMessageType.Text,
+        endOfMessage: true,
+        default);
+
+    private sealed class NoSecrets : ISecretStore
+    {
+        public ValueTask SaveAsync(Guid deliveryId, string secret, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+        public ValueTask<string?> LoadAsync(Guid deliveryId, CancellationToken cancellationToken) => ValueTask.FromResult<string?>(null);
+
+        public ValueTask RemoveAsync(Guid deliveryId, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+        public ValueTask<IReadOnlyList<Guid>> PendingAsync(CancellationToken cancellationToken) => ValueTask.FromResult<IReadOnlyList<Guid>>([]);
+    }
+}

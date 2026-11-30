@@ -31,6 +31,12 @@ await runner.StopAsync(); // finish in-flight work, report it, then close
 <!-- tron-runner-example:end -->
 
 - Reconnects after a lost connection with a capped backoff and announces again.
+- Carries labels when you set `Labels` (for example `Labels = ["env=prod"]`). They are announced on the first
+  connection and again on every reconnect; the list is copied when the client is created. Tron only delivers a job
+  that requires labels to a runner carrying all of them. Each label must be one the worker key allows: Tron refuses
+  an announcement with any other label, and `ConnectAsync` throws `ConnectFailedException` with reason
+  `AnnouncementRejected` (inner `ProtocolViolationException`, reason `InvalidAnnouncement`). Without `Labels` the
+  runner announces no labels and only receives jobs that require none.
 - Accepts each delivery immediately, then runs your handler; a handler that throws is reported as `Err`.
 - Keeps each delivery's secret in an `ISecretStore` (a file per delivery, mode 0600, by default) until Tron records
   the report, so a restarted process can still report with `ReportPendingAsync`. A secret directory that does not
