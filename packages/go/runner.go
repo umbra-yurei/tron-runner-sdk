@@ -75,6 +75,11 @@ func New(cfg Config) (*Runner, error) {
 	if cfg.Capacity == 0 {
 		cfg.Capacity = 1
 	}
+	if len(cfg.Labels) > 0 {
+		cfg.Labels = append([]string(nil), cfg.Labels...)
+	} else {
+		cfg.Labels = nil
+	}
 	store := cfg.SecretStore
 	if store == nil {
 		directory, err := DefaultSecretDirectory()
@@ -418,6 +423,7 @@ func (r *Runner) announcement() *generated.AnnounceFrame {
 	announcement := generated.RunnerAnnouncement{
 		ConcurrencyCapacity: &capacity,
 		HandlerKeys:         keys,
+		Labels:              r.cfg.Labels, // nil is omitted from the frame (omitempty)
 		ProtocolVersion:     &version,
 		SDKVersion:          &sdkVersion,
 	}
