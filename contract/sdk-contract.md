@@ -29,8 +29,6 @@ checks is marked **[tested]**.
    - A label outside the authenticated worker key's allowed labels makes Tron answer the announcement with
      `protocol_error`, reason `invalid_announcement`; the SDK surfaces it as the typed `announcement_rejected` error
      carrying that reason and does not retry. **[tested]**
-   - The suite runs the label cases only for adapters whose registration declares the `labels` capability; for the
-     rest they are reported as skipped by capability.
 3. **Register handlers**: a handler is a function from a delivery (run id, job id, job name, delivery id, deadline)
    to an `Ok(message)` or `Err(message)` outcome. The set of registered handler keys is what is announced; Tron
    only pushes work for a job whose handler key a session announced. **[tested]**

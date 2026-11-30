@@ -41,8 +41,7 @@ It differs from `npm run conformance` in three ways that each close a hole a sou
 - **A pinned Tron, built and run in containers.** `pin.ts` names the commits of Tron and the three repositories its Cargo path
   dependencies live in (`umbra-auth`, `cruma-web-api`, `cruma-contracts`), and the Postgres image. They are exported with `git archive` and built by
   `Containerfile.tron` (backend only), then started with `AUTH_MODE=dev` next to Postgres on a private podman network. The pin is
-  the Tron running in production; move it when production moves, in a commit that says so. While runner labels land it runs
-  ahead of production, on a Tron `main` that has them (see `pin.ts`). The host needs `git`, `podman`, Node 22,
+  the Tron running in production; move it when production moves, in a commit that says so. The host needs `git`, `podman`, Node 22,
   and the toolchains of the SDKs (`cargo`, `python3` with `venv`, `npm`, `dotnet`, `go`); the sibling checkouts default to `../tron`,
   `../umbra-auth`, `../cruma-web-api`, `../cruma-contracts` (`TRON_DIR`, `UMBRA_AUTH_DIR`, `CRUMA_WEB_API_DIR`,
   `CRUMA_CONTRACTS_DIR`). The first run builds Tron's image (a few
@@ -75,7 +74,7 @@ Contract for each message is in the schema's descriptions. In short:
 2. On `start`, build the SDK with the given URL, token, handlers (each a scripted `Ok`/`Err` reply after
    `delay_ms`), capacity and secret store (`file` is the SDK default; `tampered` and `retaining` wrap it), connect,
    and write `connected` (and again after every reconnect) or `connect_failed`. When `start` carries `labels`, give
-   them to the SDK's labels option (only adapters that declare the `labels` capability are sent them).
+   them to the SDK's labels option; every adapter must support it.
 3. Write `handler_invoked`, `delivery_accepted`, `report_recorded`, `accept_refused` and `report_rejected` as the SDK
    goes. An `error` event means the SDK failed outside the typed paths and fails the scenario.
 4. `list_pending` -> `pending`; `report_pending` reports an earlier accepted delivery from the secret store.
@@ -87,11 +86,7 @@ that reads only `type`, then dispatched to the generated decoder for that kind; 
 The Python adapter (`adapters/python/adapter.py`) uses the SDK's public API, so it needs the package's
 virtualenv first: `python3 -m venv packages/python/.venv && packages/python/.venv/bin/pip install -e 'packages/python[dev]'`.
 
-Register it in [`adapters.json`](adapters.json) (`name`, `command`, `cwd` relative to the repository root, and an optional `build` command the runner executes once from `cwd` before launching: a compiled SDK builds its adapter there, because a `go run`/`cargo run` wrapper would leave an orphan child when the harness kills the adapter, and optional `capabilities`). A
-scenario that needs an optional SDK feature names the capability it requires (`AdapterCapability` in the schema, today
-only `labels`); it runs for adapters that declare that capability and is printed as `skip … (skipped by capability)`
-for the rest, and the closing line counts the skipped cases. The release run takes each packed adapter's capabilities
-from this file. The
+Register it in [`adapters.json`](adapters.json) (`name`, `command`, `cwd` relative to the repository root, and an optional `build` command the runner executes once from `cwd` before launching: a compiled SDK builds its adapter there, because a `go run`/`cargo run` wrapper would leave an orphan child when the harness kills the adapter). Every adapter runs every scenario; none can be skipped. The
 reference adapter in `adapters/reference/` implements all of this on Node's WebSocket and is what keeps the harness
 itself tested.
 

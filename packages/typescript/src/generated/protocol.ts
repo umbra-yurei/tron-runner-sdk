@@ -137,10 +137,6 @@ export interface AdapterRegistration {
      */
     build?: string[];
     /**
-     * Optional SDK features this adapter supports. Omitted means none.
-     */
-    capabilities?: AdapterCapability[];
-    /**
      * Program and arguments, run from `cwd`.
      */
     command: string[];
@@ -153,13 +149,6 @@ export interface AdapterRegistration {
      */
     name: string;
 }
-
-/**
- * An optional SDK feature an adapter declares it supports. Scenarios that need a capability
- * run only for adapters that declare it and are reported as skipped by capability for the
- * rest. `labels`: the SDK takes runner labels and announces them (`StartCommand.labels`).
- */
-export type AdapterCapability = "labels";
 
 /**
  * Optional, at most once per connection, after `authenticated`: declares
@@ -526,8 +515,7 @@ export interface StartCommand {
     handlers:             HandlerScript[];
     /**
      * Labels the SDK announces on every connection, passed to the SDK's labels option. Omitted
-     * means the SDK is not given the option, so it announces no labels. Only sent to adapters
-     * registered with the `labels` capability.
+     * means the SDK is not given the option, so it announces no labels.
      */
     labels?:         string[];
     runner_version?: null | string;
@@ -687,14 +675,6 @@ export class Convert {
 
     public static acceptedFrameToJson(value: AcceptedFrame): string {
         return JSON.stringify(uncast(value, r("AcceptedFrame")), null, 2);
-    }
-
-    public static toAdapterCapability(json: string): AdapterCapability {
-        return cast(JSON.parse(json), r("AdapterCapability"));
-    }
-
-    public static adapterCapabilityToJson(value: AdapterCapability): string {
-        return JSON.stringify(uncast(value, r("AdapterCapability")), null, 2);
     }
 
     public static toAdapterCommandKind(json: string): AdapterCommandKind {
@@ -1261,7 +1241,6 @@ const typeMap: any = {
     ], false),
     "AdapterRegistration": o([
         { json: "build", js: "build", typ: u(undefined, a("")) },
-        { json: "capabilities", js: "capabilities", typ: u(undefined, a(r("AdapterCapability"))) },
         { json: "command", js: "command", typ: a("") },
         { json: "cwd", js: "cwd", typ: "" },
         { json: "name", js: "name", typ: "" },
@@ -1449,9 +1428,6 @@ const typeMap: any = {
         "report_rejected",
         "stopped",
         "unknown_handler",
-    ],
-    "AdapterCapability": [
-        "labels",
     ],
     "RunnerProtocolVersion": [
         "v1",
