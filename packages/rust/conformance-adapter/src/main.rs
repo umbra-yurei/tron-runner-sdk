@@ -133,6 +133,9 @@ async fn start(command: StartCommand) -> Result<Runner, ()> {
     if let Some(version) = command.runner_version {
         builder = builder.runner_version(version);
     }
+    if let Some(labels) = command.labels {
+        builder = builder.labels(labels);
+    }
     builder = match command.secret_store.kind {
         SecretStoreKind::File => builder.secret_store(files),
         SecretStoreKind::Tampered => builder.secret_store(Tampered(files)),

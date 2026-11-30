@@ -3,8 +3,8 @@ use cruma_tron_runner::{
     protocol::{
         AcceptFrame, AcceptRefusal, AcceptRefusedEventType, AcceptRefusedFrame, AcceptedFrame, AcceptedFrameType, AnnounceFrame,
         AnnouncedFrame, AnnouncedFrameType, AuthenticateFrame, AuthenticatedFrame, AuthenticatedFrameType, AuthenticationFailedFrame,
-        AuthenticationFailedFrameType, ReportFrame, ReportRecordedEventType, ReportRecordedFrame, RunnerFrameKind, RunnerFrameTag,
-        RunnerProtocolVersion, WorkFrame, WorkFrameType,
+        AuthenticationFailedFrameType, ProtocolErrorFrame, ProtocolErrorFrameType, ProtocolViolation, ReportFrame, ReportRecordedEventType,
+        ReportRecordedFrame, RunnerFrameKind, RunnerFrameTag, RunnerProtocolVersion, WorkFrame, WorkFrameType,
     },
     Backoff, Endpoint, Error, Event, FileSecretStore, Runner, SecretStore, SDK_VERSION,
 };
@@ -309,6 +309,110 @@ async fn reconnects_with_a_fresh_session_after_the_connection_drops() {
     assert_eq!(announce.announcement.handler_keys, ["h"]);
     assert!(matches!(next_event(&mut events).await, Event::Connected { .. }));
     runner.stop().await;
+}
+
+/// Accepts a connection, authenticates it, and returns the announce frame exactly as the runner sent it, unanswered.
+async fn authenticate_and_read_announce(listener: &TcpListener) -> (Server, String) {
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut server = accept_async(stream).await.unwrap();
+    receive_as::<AuthenticateFrame>(&mut server, RunnerFrameKind::Authenticate).await;
+    send(
+        &mut server,
+        &AuthenticatedFrame {
+            session_id: "session".into(),
+            authenticated_frame_type: AuthenticatedFrameType::Authenticated,
+            worker_api_key_id: "key".into(),
+        },
+    )
+    .await;
+    let text = receive(&mut server).await;
+    let tag: RunnerFrameTag = serde_json::from_str(&text).unwrap();
+    assert_eq!(tag.runner_frame_tag_type, RunnerFrameKind::Announce);
+    (server, text)
+}
+
+#[tokio::test]
+async fn announces_labels_on_the_first_connection_and_again_after_a_reconnect() {
+    let (listener, endpoint) = listen().await;
+    let (callback, mut events) = events();
+    let runner = tokio::spawn(
+        Runner::builder(endpoint, "token")
+            .backoff(Backoff {
+                initial: Duration::from_millis(10),
+                max: Duration::from_millis(50),
+            })
+            .labels(["env=prod", "region=eu"])
+            .on_event(callback)
+            .on("h", |_| async { Ok(String::new()) })
+            .secret_store(FileSecretStore::new(tempfile::tempdir().unwrap().keep()).unwrap())
+            .connect(),
+    );
+    let (mut first, announce) = welcome(&listener).await;
+    assert_eq!(
+        announce.announcement.labels.as_deref(),
+        Some(&["env=prod".to_owned(), "region=eu".to_owned()][..])
+    );
+    let runner = runner.await.unwrap().unwrap();
+    assert!(matches!(next_event(&mut events).await, Event::Connected { .. }));
+    first.close(None).await.unwrap();
+    drop(first);
+    assert!(matches!(next_event(&mut events).await, Event::Disconnected));
+    let (_second, announce) = welcome(&listener).await;
+    assert_eq!(
+        announce.announcement.labels.as_deref(),
+        Some(&["env=prod".to_owned(), "region=eu".to_owned()][..])
+    );
+    assert!(matches!(next_event(&mut events).await, Event::Connected { .. }));
+    runner.stop().await;
+}
+
+#[tokio::test]
+async fn without_labels_the_announcement_carries_no_labels_field() {
+    let (listener, endpoint) = listen().await;
+    let runner = tokio::spawn(
+        Runner::builder(endpoint, "token")
+            .on("h", |_| async { Ok(String::new()) })
+            .secret_store(FileSecretStore::new(tempfile::tempdir().unwrap().keep()).unwrap())
+            .connect(),
+    );
+    let (mut server, text) = authenticate_and_read_announce(&listener).await;
+    let announce: AnnounceFrame = serde_json::from_str(&text).unwrap();
+    assert_eq!(announce.announcement.labels, None);
+    assert!(!text.contains("\"labels\""), "the announcement must omit the labels field: {text}");
+    send(
+        &mut server,
+        &AnnouncedFrame {
+            announced_frame_type: AnnouncedFrameType::Announced,
+        },
+    )
+    .await;
+    runner.await.unwrap().unwrap().stop().await;
+}
+
+#[tokio::test]
+async fn a_label_the_key_does_not_allow_is_a_typed_announcement_rejection() {
+    let (listener, endpoint) = listen().await;
+    tokio::spawn(async move {
+        let (mut server, _) = authenticate_and_read_announce(&listener).await;
+        send(
+            &mut server,
+            &ProtocolErrorFrame {
+                reason: ProtocolViolation::InvalidAnnouncement,
+                protocol_error_frame_type: ProtocolErrorFrameType::ProtocolError,
+            },
+        )
+        .await;
+    });
+    let result = Runner::builder(endpoint, "token")
+        .labels(vec![String::from("env=prod")])
+        .on("h", |_| async { Ok(String::new()) })
+        .connect()
+        .await;
+    assert!(
+        matches!(result, Err(Error::AnnouncementRejected(ProtocolViolation::InvalidAnnouncement))),
+        "expected a typed announcement rejection, got {:?}",
+        result.err()
+    );
 }
 
 #[tokio::test]
