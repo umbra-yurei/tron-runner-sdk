@@ -58,6 +58,8 @@ class FakeTron:
         self.accept_token = accept_token
         self.connections = 0
         self.announcements: list[protocol.RunnerAnnouncement] = []
+        # The announcement objects exactly as sent, so a test can tell an omitted field from a null one.
+        self.raw_announcements: list[dict[str, Any]] = []
         self.received: list[RunnerFrame] = []
         self.on_announced: Callable[[ServerConnection, int], Awaitable[None]] | None = None
         self.on_frame: Callable[[ServerConnection, RunnerFrame], Awaitable[None]] | None = None
@@ -97,6 +99,7 @@ class FakeTron:
             self.received.append(runner_frame)
             if isinstance(runner_frame, protocol.AnnounceFrame):
                 self.announcements.append(runner_frame.announcement)
+                self.raw_announcements.append(json.loads(message)["announcement"])
                 await connection.send(frame(protocol.AnnouncedFrame(type=protocol.AnnouncedFrameType.ANNOUNCED)))
                 if self.on_announced is not None:
                     await self.on_announced(connection, number)

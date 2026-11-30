@@ -28,7 +28,10 @@
         "packages/python/.venv/bin/python",
         "conformance/adapters/python/adapter.py"
       ],
-      "cwd": "."
+      "cwd": ".",
+      "capabilities": [
+        "labels"
+      ]
     },
     {
       "name": "dotnet",
