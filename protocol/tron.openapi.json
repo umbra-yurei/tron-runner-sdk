@@ -5334,6 +5334,7 @@
           "runner_authentication_timeout_seconds",
           "miss_grace_window",
           "retry_policy_window",
+          "runner_label_rules",
           "compatibility_handler_key",
           "runner_result_message_limit_bytes"
         ],
@@ -5371,6 +5372,10 @@
             "format": "int32",
             "description": "Seconds a runner has, after opening the WebSocket, to send its\n`authenticate` frame before the server answers\n`authentication_failed` and closes the connection —\n[`crate::runner_socket::AUTHENTICATION_TIMEOUT_SECONDS`].",
             "minimum": 0
+          },
+          "runner_label_rules": {
+            "$ref": "#/components/schemas/RunnerLabelRules",
+            "description": "Server-owned runner-label grammar used by the generated job editor."
           },
           "runner_result_message_limit_bytes": {
             "type": "integer",
@@ -6366,6 +6371,41 @@
       "RunnerHandlerKey": {
         "type": "string",
         "description": "Stable, validated name of a runner handler.  Handler keys are durable job\nconfiguration, rather than a free-form label inferred from live sessions."
+      },
+      "RunnerLabelRules": {
+        "type": "object",
+        "description": "Server-owned runner-label grammar published to generated clients.",
+        "required": [
+          "maximum_labels",
+          "maximum_key_length",
+          "maximum_value_length",
+          "component_pattern",
+          "separator",
+          "unique_keys"
+        ],
+        "properties": {
+          "component_pattern": {
+            "type": "string"
+          },
+          "maximum_key_length": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maximum_labels": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maximum_value_length": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "separator": {
+            "type": "string"
+          },
+          "unique_keys": {
+            "type": "boolean"
+          }
+        }
       },
       "RunnerLabelSet": {
         "type": "array",

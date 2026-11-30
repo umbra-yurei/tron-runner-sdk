@@ -6,7 +6,7 @@ import { AdapterProcess, type AdapterSpec } from "./adapter-process.ts";
 import type { Stack } from "./stack.ts";
 import { TronUser } from "./tron-client.ts";
 import { RunnerProxy, type ProxyOptions } from "./ws-proxy.ts";
-import type { AdapterCapability, HandlerOutcomeKind, HandlerScript, SecretStoreKind } from "../packages/typescript/src/generated/protocol.ts";
+import type { HandlerOutcomeKind, HandlerScript, SecretStoreKind } from "../packages/typescript/src/generated/protocol.ts";
 import { RUNNER_CHANNEL_ADDRESS } from "../packages/typescript/src/generated/protocol-version.ts";
 
 export interface StartOptions {
@@ -18,7 +18,7 @@ export interface StartOptions {
   /** Reuse a secret directory, as a restarted process would. */
   secretDirectory?: string;
   capacity?: number;
-  /** Labels the SDK is given to announce. Only a scenario that requires the `labels` capability may set them. */
+  /** Labels the SDK is given to announce; omitted means the SDK is not given the labels option. */
   labels?: string[];
 }
 
@@ -53,11 +53,6 @@ export class ScenarioContext {
     return url.toString();
   }
 
-  /** Whether the adapter under test declares `capability` in its registration. */
-  supports(capability: AdapterCapability): boolean {
-    return this.spec.capabilities?.includes(capability) ?? false;
-  }
-
   scratchDirectory(): string {
     const directory = mkdtempSync(join(tmpdir(), "tron-sdk-conformance-"));
     this.directories.push(directory);
@@ -72,9 +67,6 @@ export class ScenarioContext {
 
   /** Spawns an adapter and sends `start`; returns it after its `ready` event. */
   async launch(options: StartOptions): Promise<AdapterProcess> {
-    if (options.labels !== undefined && !this.supports("labels")) {
-      throw new Error(`a scenario gave labels to ${this.spec.name}, which does not declare the \`labels\` capability; the scenario must require it`);
-    }
     const adapter = new AdapterProcess(this.spec, this.repoRoot);
     this.adapters.push(adapter);
     adapter.ready = await adapter.expect("ready");

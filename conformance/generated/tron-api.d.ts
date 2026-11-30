@@ -1297,6 +1297,8 @@ export interface components {
              *     [`crate::runner_socket::AUTHENTICATION_TIMEOUT_SECONDS`].
              */
             runner_authentication_timeout_seconds: number;
+            /** @description Server-owned runner-label grammar used by the generated job editor. */
+            runner_label_rules: components["schemas"]["RunnerLabelRules"];
             /**
              * Format: int32
              * @description Bytes of a runner's `report` result message that are kept; a longer
@@ -1744,6 +1746,15 @@ export interface components {
          *     configuration, rather than a free-form label inferred from live sessions.
          */
         RunnerHandlerKey: string;
+        /** @description Server-owned runner-label grammar published to generated clients. */
+        RunnerLabelRules: {
+            component_pattern: string;
+            maximum_key_length: number;
+            maximum_labels: number;
+            maximum_value_length: number;
+            separator: string;
+            unique_keys: boolean;
+        };
         /** @description A key-unique, deterministically ordered set of runner labels. */
         RunnerLabelSet: string[];
         /** @description Frames a runner sends to Tron. */

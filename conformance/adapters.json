@@ -6,10 +6,7 @@
         "node",
         "conformance/adapters/reference/adapter.ts"
       ],
-      "cwd": ".",
-      "capabilities": [
-        "labels"
-      ]
+      "cwd": "."
     },
     {
       "name": "typescript",
@@ -17,10 +14,7 @@
         "node",
         "conformance/adapters/typescript/adapter.ts"
       ],
-      "cwd": ".",
-      "capabilities": [
-        "labels"
-      ]
+      "cwd": "."
     },
     {
       "name": "python",
@@ -28,10 +22,7 @@
         "packages/python/.venv/bin/python",
         "conformance/adapters/python/adapter.py"
       ],
-      "cwd": ".",
-      "capabilities": [
-        "labels"
-      ]
+      "cwd": "."
     },
     {
       "name": "dotnet",
@@ -39,10 +30,7 @@
         "dotnet",
         "packages/dotnet/adapter/out/Cruma.Tron.Runner.ConformanceAdapter.dll"
       ],
-      "cwd": ".",
-      "capabilities": [
-        "labels"
-      ]
+      "cwd": "."
     },
     {
       "name": "rust",
@@ -55,10 +43,7 @@
         "-p",
         "cruma-tron-runner-conformance-adapter"
       ],
-      "cwd": ".",
-      "capabilities": [
-        "labels"
-      ]
+      "cwd": "."
     },
     {
       "name": "go",
@@ -72,10 +57,7 @@
       "command": [
         "./.bin/conformance-adapter"
       ],
-      "cwd": "packages/go",
-      "capabilities": [
-        "labels"
-      ]
+      "cwd": "packages/go"
     }
   ]
 }

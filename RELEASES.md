@@ -7,13 +7,29 @@ from. Both are emitted into each package by `npm run generate`, so the table bel
 
 | SDK | Registry name | Version | Runner protocol | AsyncAPI document | Git tag | Published |
 | --- | --- | --- | --- | --- | --- | --- |
-| Rust | `cruma-tron-runner` (crates.io) | 0.1.1 | v1 | 0.1.0 | `packages/rust/v0.1.1` | 2026-11-21 |
-| Python | `cruma-tron-runner` (PyPI) | 0.1.0 | v1 | 0.1.0 | `v0.1.0` | 2026-11-21 |
-| TypeScript | `@cruma-io/tron-runner` (npm) | 0.1.0 | v1 | 0.1.0 | `v0.1.0` | 2026-11-21 |
-| .NET | `Cruma.Tron.Runner` (NuGet) | 0.1.0 | v1 | 0.1.0 | `v0.1.0` | 2026-11-21 |
-| Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.1.0 | v1 | 0.1.0 | `packages/go/v0.1.0` | 2026-11-21 |
+| Rust | `cruma-tron-runner` (crates.io) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
+| Python | `cruma-tron-runner` (PyPI) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
+| TypeScript | `@cruma-io/tron-runner` (npm) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
+| .NET | `Cruma.Tron.Runner` (NuGet) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
+| Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.2.0 | v1 | 0.1.0 | `packages/go/v0.2.0` | pending |
 
 The "Published" column holds the publish date (UTC); the commit that follows each publish fills it in.
+
+## 0.2.0
+
+All five SDKs, one version. New public API: runner labels. A runner can be given labels (for example `env=prod`), which
+it announces to Tron on the first connection and again on every reconnect; Tron delivers a job that requires labels
+only to a runner carrying all of them. The option is `RunnerBuilder::labels` (Rust), `labels=` (Python), `labels`
+(TypeScript), `Labels` (.NET) and `Config.Labels` (Go).
+
+Labels are optional. A runner that is not given labels sends the same announcement as 0.1.x, carries no labels and
+receives only jobs that require none, so upgrading without setting labels changes nothing. A label must be one the
+worker key's `allowed_labels` permit; Tron refuses an announcement with any other label, and the SDK surfaces that as
+a typed `announcement_rejected` error (violation `invalid_announcement`) without retrying. Labels need a Tron with the
+runner-label contract (v0.1.18 or later); an older Tron refuses a labelled announcement.
+
+The runner protocol stays v1 and the AsyncAPI document 0.1.0. Every adapter passes the label conformance cases; the
+release gate ran against the Tron production deploys (v0.1.18).
 
 ## Rust 0.1.1
 

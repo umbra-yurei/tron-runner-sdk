@@ -3,16 +3,10 @@
 // Tron's capacity-aware dispatch.
 import { handler, ScenarioContext } from "./context.ts";
 import type { DeliveryState } from "./tron-client.ts";
-import type { AdapterCapability } from "../packages/typescript/src/generated/protocol.ts";
 import { PROTOCOL_VERSION } from "../packages/typescript/src/generated/protocol-version.ts";
 
 export interface Scenario {
   name: string;
-  /**
-   * The adapter capability this scenario needs. It runs only for adapters whose registration declares it and is
-   * reported as skipped by capability for the rest.
-   */
-  requires?: AdapterCapability;
   run(context: ScenarioContext): Promise<void>;
 }
 
@@ -274,7 +268,6 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "delivers a job requiring a label only to the runner announcing it",
-    requires: "labels",
     async run(context) {
       const user = context.newUser();
       const prod = await context.connect({
@@ -305,7 +298,6 @@ export const scenarios: Scenario[] = [
   },
   {
     name: "rejects an announcement carrying a label the worker key does not allow as a typed announcement_rejected",
-    requires: "labels",
     async run(context) {
       const user = context.newUser();
       const rejected = await context.launch({

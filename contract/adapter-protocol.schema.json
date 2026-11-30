@@ -101,7 +101,7 @@
         },
         "labels": {
           "$ref": "#/definitions/RunnerLabelSet",
-          "description": "Labels the SDK announces on every connection, passed to the SDK's labels option. Omitted means the SDK is not given the option, so it announces no labels. Only sent to adapters registered with the `labels` capability."
+          "description": "Labels the SDK announces on every connection, passed to the SDK's labels option. Omitted means the SDK is not given the option, so it announces no labels."
         },
         "concurrency_capacity": {
           "type": "integer"
@@ -523,13 +523,6 @@
       ],
       "additionalProperties": true
     },
-    "AdapterCapability": {
-      "type": "string",
-      "description": "An optional SDK feature an adapter declares it supports. Scenarios that need a capability run only for adapters that declare it and are reported as skipped by capability for the rest. `labels`: the SDK takes runner labels and announces them (`StartCommand.labels`).",
-      "enum": [
-        "labels"
-      ]
-    },
     "AdapterRegistration": {
       "type": "object",
       "description": "One SDK adapter the conformance runner can drive.",
@@ -557,14 +550,6 @@
         "cwd": {
           "type": "string",
           "description": "Working directory, relative to the repository root."
-        },
-        "capabilities": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/AdapterCapability"
-          },
-          "uniqueItems": true,
-          "description": "Optional SDK features this adapter supports. Omitted means none."
         }
       },
       "required": [
