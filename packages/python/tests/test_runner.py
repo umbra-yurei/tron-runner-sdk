@@ -256,6 +256,53 @@ def test_reconnects_with_a_fresh_announcement_after_the_connection_drops(tmp_pat
     run(scenario)
 
 
+def test_labels_are_announced_on_the_first_connection_and_again_after_a_reconnect(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        async with FakeTron() as tron:
+
+            async def on_announced(connection: ServerConnection, number: int) -> None:
+                if number == 1:
+                    await connection.close(code=1011)
+
+            tron.on_announced = on_announced
+            sessions: list[UUID] = []
+            labels = ["env=prod", "region=eu"]
+            runner = Runner(
+                tron.url, "good", secret_store=FileSecretStore(tmp_path), labels=labels, on_connected=sessions.append
+            )
+            # The runner keeps its own copy: changing the caller's list does not change what is announced.
+            labels.append("env=test")
+            runner.register("backup", handler_ok)
+            async with runner:
+                while len(sessions) < 2:
+                    await asyncio.sleep(0.01)
+            assert len(tron.announcements) == 2
+            assert [announcement.labels for announcement in tron.announcements] == [
+                ["env=prod", "region=eu"],
+                ["env=prod", "region=eu"],
+            ]
+
+    run(scenario)
+
+
+def test_labels_are_absent_from_the_announcement_by_default(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        async with FakeTron() as tron:
+            runner = Runner(tron.url, "good", secret_store=FileSecretStore(tmp_path))
+            runner.register("backup", handler_ok)
+            async with runner:
+                pass
+            assert len(tron.raw_announcements) == 1
+            assert "labels" not in tron.raw_announcements[0]
+
+    run(scenario)
+
+
+def test_a_single_string_is_not_accepted_as_labels(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="not a single string"):
+        Runner("http://tron.example", "good", secret_store=FileSecretStore(tmp_path), labels="env=prod")
+
+
 def test_stop_waits_for_the_handler_and_the_report_acknowledgement(tmp_path: Path) -> None:
     async def scenario() -> None:
         delivery_id = uuid4()

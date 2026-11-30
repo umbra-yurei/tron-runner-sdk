@@ -39,6 +39,11 @@ async with runner:
   automatically with exponential backoff (100 ms, doubling, capped at 5 s) and a fresh authenticate and announce.
 - **Announces** the registered handler keys, `concurrency_capacity`, optional `display_name` and `runner_version`,
   the SDK version and the protocol version. A refused announcement raises `AnnouncementRejectedError`.
+- **Carries labels** when you pass `labels` (for example `labels=["env=prod"]`). They are announced on the first
+  connection and again on every reconnect. Tron only delivers a job that requires labels to a runner carrying all of
+  them. Each label must be one the worker key allows: Tron refuses an announcement with any other label, and
+  `start()` raises `AnnouncementRejectedError` (violation `invalid_announcement`). Without `labels` the runner
+  announces no labels and only receives jobs that require none.
 - **Accepts automatically** when work arrives, then persists the one-time delivery secret *before* running the
   handler. A refused accept (`AcceptRefusedError`, with the generated `AcceptRefusal` reason) means the handler was not run.
 - **Reports once** with the stored secret. Returning `Ok(message)` or `Err(message)` is the report; an exception

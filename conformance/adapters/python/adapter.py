@@ -184,6 +184,7 @@ async def main() -> None:
                     concurrency_capacity=command.concurrency_capacity,
                     display_name=command.display_name,
                     runner_version=command.runner_version,
+                    labels=command.labels,
                     on_connected=on_connected,
                     on_delivery_accepted=on_delivery_accepted,
                     on_report_recorded=on_report_recorded,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, Self
 from urllib.parse import urlsplit, urlunsplit
@@ -85,6 +85,10 @@ class Runner:
 
     Refusals Tron raises while the runner works in the background (`AcceptRefusedError`,
     `ReportRejectedError`, `ProtocolViolationError`, ...) are passed to ``on_error``, or logged.
+
+    ``labels`` (for example ``["env=prod"]``) are announced on every connection; Tron only delivers a job that
+    requires labels to a runner carrying all of them. Each must be one the worker key allows, or ``start`` raises
+    `AnnouncementRejectedError`. ``None`` (the default) announces no labels.
     """
 
     def __init__(
@@ -96,6 +100,7 @@ class Runner:
         concurrency_capacity: int = 1,
         display_name: str | None = None,
         runner_version: str | None = None,
+        labels: Sequence[str] | None = None,
         on_connected: Callable[[UUID], None] | None = None,
         on_delivery_accepted: Callable[[Delivery], None] | None = None,
         on_report_recorded: Callable[[RecordedReport], None] | None = None,
@@ -107,6 +112,10 @@ class Runner:
         self._capacity = concurrency_capacity
         self._display_name = display_name
         self._runner_version = runner_version
+        if isinstance(labels, str):
+            raise TypeError("labels is a sequence of labels such as ['env=prod'], not a single string")
+        # Copied so a caller mutating its list cannot change what a later reconnect announces.
+        self._labels = None if labels is None else list(labels)
         self._on_connected = on_connected
         self._on_delivery_accepted = on_delivery_accepted
         self._on_report_recorded = on_report_recorded
@@ -272,6 +281,7 @@ class Runner:
                         concurrency_capacity=self._capacity,
                         display_name=self._display_name,
                         runner_version=self._runner_version,
+                        labels=self._labels,
                         sdk_version=__version__,
                     ),
                 )

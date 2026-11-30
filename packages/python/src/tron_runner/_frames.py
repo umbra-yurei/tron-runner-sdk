@@ -92,12 +92,14 @@ def announce_frame(
     concurrency_capacity: int,
     display_name: str | None,
     runner_version: str | None,
+    labels: list[str] | None,
     sdk_version: str,
 ) -> str:
     announcement = RunnerAnnouncement(
         concurrency_capacity=concurrency_capacity,
         handler_keys=handler_keys,
         display_name=display_name,
+        labels=labels,
         protocol_version=RunnerProtocolVersion(PROTOCOL_VERSION),
         runner_version=runner_version,
         sdk_version=sdk_version,
