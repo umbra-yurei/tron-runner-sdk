@@ -8,6 +8,7 @@ import { after, before, describe, test } from "node:test";
 import { type AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
 import {
+  AnnouncementRejectedError,
   AuthenticationFailedError,
   FileSecretStore,
   ok,
@@ -43,10 +44,16 @@ class FakeTron {
   readonly server: WebSocketServer;
   readonly sockets: ServerSocket[] = [];
   readonly announcements: AnnounceFrame[] = [];
+  /** Each announce frame exactly as the runner sent it. */
+  readonly announcementTexts: string[] = [];
+  /** The socket each announcement arrived on; a socket refused before announcing is in `sockets` but not here. */
+  private readonly announcedSockets: ServerSocket[] = [];
   readonly reports: ReportFrame[] = [];
   readonly accepts: AcceptFrame[] = [];
   readonly tokens: string[] = [];
   acceptToken = true;
+  /** Labels the worker key allows; an announcement carrying any other label is refused, as Tron does. */
+  allowedLabels: readonly string[] = [];
   reportAnswer: "recorded" | "wrong_secret" = "recorded";
 
   private constructor(server: WebSocketServer) {
@@ -85,7 +92,7 @@ class FakeTron {
 
   async connected(count = 1): Promise<ServerSocket> {
     while (this.announcements.length < count) await new Promise((resolve) => setTimeout(resolve, 10));
-    return this.sockets[count - 1] as ServerSocket;
+    return this.announcedSockets[count - 1] as ServerSocket;
   }
 
   private onFrame(socket: ServerSocket, text: string): void {
@@ -102,7 +109,14 @@ class FakeTron {
         break;
       case "announce":
         this.announcements.push(frame);
-        socket.send(Convert.announcedFrameToJson({ type: "announced" }));
+        this.announcementTexts.push(text);
+        this.announcedSockets.push(socket);
+        if ((frame.announcement.labels ?? []).every((label) => this.allowedLabels.includes(label))) {
+          socket.send(Convert.announcedFrameToJson({ type: "announced" }));
+        } else {
+          socket.send(Convert.protocolErrorFrameToJson({ type: "protocol_error", reason: "invalid_announcement" }));
+          socket.close();
+        }
         break;
       case "accept":
         this.accepts.push(frame);
@@ -272,5 +286,55 @@ describe("Runner", () => {
     tron.acceptToken = true;
     const unreachable = new Runner({ url: "http://127.0.0.1:1", token: "t", secretStore: new FileSecretStore(directory) }).handle("backup", () => ok("x"));
     await assert.rejects(unreachable.start(), UnreachableError);
+  });
+
+  test("announces no labels field at all when labels are not configured", async () => {
+    const before = tron.announcements.length;
+    const sdk = runner(join(directory, "unlabelled")).handle("backup", () => ok("x"));
+    await sdk.start();
+    await tron.connected(before + 1);
+    await sdk.stop();
+    assert.equal(tron.announcements[before]?.announcement.labels, undefined);
+    assert.ok(!tron.announcementTexts[before]?.includes('"labels"'), "the announce frame as sent must not carry a labels key");
+  });
+
+  test("announces its labels on the first connection and again after the connection drops", async () => {
+    tron.allowedLabels = ["env=prod", "region=eu"];
+    try {
+      const before = tron.announcements.length;
+      const sdk = new Runner({
+        url: tron.url,
+        token: "worker-token",
+        secretStore: new FileSecretStore(join(directory, "labelled")),
+        labels: ["env=prod", "region=eu"],
+      }).handle("backup", () => ok("x"));
+      const sessions: string[] = [];
+      sdk.on("connected", (session) => sessions.push(session.sessionId));
+      await sdk.start();
+      (await tron.connected(before + 1)).terminate();
+      await tron.connected(before + 2);
+      while (sessions.length < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+      await sdk.stop();
+      assert.deepEqual(tron.announcements[before]?.announcement.labels, ["env=prod", "region=eu"], "first announcement");
+      assert.deepEqual(tron.announcements[before + 1]?.announcement.labels, ["env=prod", "region=eu"], "announcement after the reconnect");
+    } finally {
+      tron.allowedLabels = [];
+    }
+  });
+
+  test("fails start with AnnouncementRejectedError when Tron refuses a label the key does not allow", async () => {
+    tron.allowedLabels = ["env=test"];
+    try {
+      const sdk = new Runner({ url: tron.url, token: "worker-token", secretStore: new FileSecretStore(join(directory, "refused")), labels: ["env=prod"] });
+      const rejection = await sdk.handle("backup", () => ok("x")).start().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      assert.ok(rejection instanceof AnnouncementRejectedError);
+      assert.equal(rejection.kind, "announcement_rejected");
+      assert.equal(rejection.reason, "invalid_announcement");
+    } finally {
+      tron.allowedLabels = [];
+    }
   });
 });

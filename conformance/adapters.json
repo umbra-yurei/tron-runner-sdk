@@ -2,33 +2,67 @@
   "adapters": [
     {
       "name": "reference-typescript",
-      "command": ["node", "conformance/adapters/reference/adapter.ts"],
-      "cwd": "."
+      "command": [
+        "node",
+        "conformance/adapters/reference/adapter.ts"
+      ],
+      "cwd": ".",
+      "capabilities": [
+        "labels"
+      ]
     },
     {
       "name": "typescript",
-      "command": ["node", "conformance/adapters/typescript/adapter.ts"],
-      "cwd": "."
+      "command": [
+        "node",
+        "conformance/adapters/typescript/adapter.ts"
+      ],
+      "cwd": ".",
+      "capabilities": [
+        "labels"
+      ]
     },
     {
       "name": "python",
-      "command": ["packages/python/.venv/bin/python", "conformance/adapters/python/adapter.py"],
+      "command": [
+        "packages/python/.venv/bin/python",
+        "conformance/adapters/python/adapter.py"
+      ],
       "cwd": "."
     },
     {
       "name": "dotnet",
-      "command": ["dotnet", "packages/dotnet/adapter/out/Cruma.Tron.Runner.ConformanceAdapter.dll"],
+      "command": [
+        "dotnet",
+        "packages/dotnet/adapter/out/Cruma.Tron.Runner.ConformanceAdapter.dll"
+      ],
       "cwd": "."
     },
     {
       "name": "rust",
-      "command": ["cargo", "run", "--quiet", "--manifest-path", "packages/rust/Cargo.toml", "-p", "cruma-tron-runner-conformance-adapter"],
+      "command": [
+        "cargo",
+        "run",
+        "--quiet",
+        "--manifest-path",
+        "packages/rust/Cargo.toml",
+        "-p",
+        "cruma-tron-runner-conformance-adapter"
+      ],
       "cwd": "."
     },
     {
       "name": "go",
-      "build": ["go", "build", "-o", ".bin/conformance-adapter", "./conformance/adapter"],
-      "command": ["./.bin/conformance-adapter"],
+      "build": [
+        "go",
+        "build",
+        "-o",
+        ".bin/conformance-adapter",
+        "./conformance/adapter"
+      ],
+      "command": [
+        "./.bin/conformance-adapter"
+      ],
       "cwd": "packages/go"
     }
   ]

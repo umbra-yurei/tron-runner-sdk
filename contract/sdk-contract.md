@@ -22,6 +22,15 @@ checks is marked **[tested]**.
 2. **Announce** handler keys, concurrency capacity, optional display name and runner version, the SDK's semantic
    version and the protocol version (the generated `PROTOCOL_VERSION`). A rejected announcement is a typed
    `announcement_rejected` error. **[tested]**
+   - **Labels.** The caller may give the runner labels (`env=prod`); the SDK announces them as the announcement's
+     `labels` on the first connection and again on every reconnect. Without labels the SDK leaves the field out, so the
+     announcement is the same as one from an SDK that has no labels option, and the runner carries no labels. Tron
+     delivers a job with required labels only to a session carrying all of them. **[tested]**
+   - A label outside the authenticated worker key's allowed labels makes Tron answer the announcement with
+     `protocol_error`, reason `invalid_announcement`; the SDK surfaces it as the typed `announcement_rejected` error
+     carrying that reason and does not retry. **[tested]**
+   - The suite runs the label cases only for adapters whose registration declares the `labels` capability; for the
+     rest they are reported as skipped by capability.
 3. **Register handlers**: a handler is a function from a delivery (run id, job id, job name, delivery id, deadline)
    to an `Ok(message)` or `Err(message)` outcome. The set of registered handler keys is what is announced; Tron
    only pushes work for a job whose handler key a session announced. **[tested]**

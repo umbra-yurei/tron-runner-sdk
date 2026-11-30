@@ -53,6 +53,12 @@ export interface RunnerOptions {
   concurrencyCapacity?: number;
   displayName?: string;
   runnerVersion?: string;
+  /**
+   * Labels this runner carries (`env=prod`), announced on every connection. Each must be one the worker key allows;
+   * Tron rejects the announcement otherwise (`AnnouncementRejectedError`, reason `invalid_announcement`). A job that
+   * requires labels is only delivered to a runner carrying all of them. Omitted means no labels.
+   */
+  labels?: readonly string[];
   /** Reconnect delay: starts at `initialMs`, doubles up to `maxMs`. Defaults to 100 ms and 5 s. */
   backoff?: { initialMs?: number; maxMs?: number };
 }
@@ -397,6 +403,7 @@ export class Runner {
         sdk_version: SDK_VERSION,
         ...(this.options.displayName === undefined ? {} : { display_name: this.options.displayName }),
         ...(this.options.runnerVersion === undefined ? {} : { runner_version: this.options.runnerVersion }),
+        ...(this.options.labels === undefined ? {} : { labels: [...this.options.labels] }),
       },
     });
   }

@@ -11,6 +11,8 @@ export interface RunnerJobOptions {
   name: string;
   handlerKey: string;
   deliveryTimeoutSeconds?: number;
+  /** Labels a runner must carry to be delivered this job. Omitted sends no `required_labels`. */
+  requiredLabels?: readonly string[];
 }
 
 const DEFAULT_DELIVERY_TIMEOUT_SECONDS = 30;
@@ -29,9 +31,13 @@ export class TronUser {
     this.client = createClient<paths>({ baseUrl, headers: { Authorization: `Bearer dev.${subject}` } });
   }
 
-  /** Creates a worker API key and returns the token it is shown with, once. */
-  async createWorkerKey(name: string): Promise<string> {
-    const { data, error } = await this.client.POST("/api/worker-api-keys", { body: { name } });
+  /**
+   * Creates a worker API key and returns the token it is shown with, once. `allowedLabels` are the labels runners
+   * authenticated by it may announce; omitted sends no `allowed_labels`.
+   */
+  async createWorkerKey(name: string, allowedLabels?: readonly string[]): Promise<string> {
+    const body = { name, ...(allowedLabels === undefined ? {} : { allowed_labels: [...allowedLabels] }) };
+    const { data, error } = await this.client.POST("/api/worker-api-keys", { body });
     if (!data) throw new Error(`creating worker key failed: ${JSON.stringify(error)}`);
     return data.token;
   }
@@ -46,6 +52,7 @@ export class TronUser {
         delivery_mode: { mode: "one_runner" },
         delivery_timeout_seconds: options.deliveryTimeoutSeconds ?? DEFAULT_DELIVERY_TIMEOUT_SECONDS,
         lateness_threshold_seconds: LATENESS_THRESHOLD_SECONDS,
+        ...(options.requiredLabels === undefined ? {} : { required_labels: [...options.requiredLabels] }),
       },
     });
     if (!data) throw new Error(`creating job failed: ${JSON.stringify(error)}`);

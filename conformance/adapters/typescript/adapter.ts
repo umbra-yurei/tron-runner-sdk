@@ -67,6 +67,7 @@ function build(command: StartCommand): Runner {
     concurrencyCapacity: command.concurrency_capacity,
     ...(command.display_name ? { displayName: command.display_name } : {}),
     ...(command.runner_version ? { runnerVersion: command.runner_version } : {}),
+    ...(command.labels === undefined ? {} : { labels: command.labels }),
   });
   for (const script of command.handlers) {
     runner.handle(script.handler_key, async (delivery) => {

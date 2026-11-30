@@ -55,6 +55,16 @@ func (r *AcceptedFrame) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
+func UnmarshalAdapterCapability(data []byte) (AdapterCapability, error) {
+	var r AdapterCapability
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *AdapterCapability) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
 func UnmarshalAdapterCommandKind(data []byte) (AdapterCommandKind, error) {
 	var r AdapterCommandKind
 	err := json.Unmarshal(data, &r)
@@ -586,16 +596,18 @@ type AdapterRegistry struct {
 
 // One SDK adapter the conformance runner can drive.
 type AdapterRegistration struct {
-	// Optional program and arguments, run once from `cwd` before the adapter is first launched.         
-	// A compiled SDK builds its adapter here so `command` runs the binary itself: a wrapper             
-	// such as `go run` would leave an orphan child behind when the harness kills the adapter.           
-	Build                                                                                       []string `json:"build,omitempty"`
-	// Program and arguments, run from `cwd`.                                                            
-	Command                                                                                     []string `json:"command"`
-	// Working directory, relative to the repository root.                                               
-	Cwd                                                                                         string   `json:"cwd"`
-	// Name used by `--adapter` and in the report.                                                       
-	Name                                                                                        string   `json:"name"`
+	// Optional program and arguments, run once from `cwd` before the adapter is first launched.                    
+	// A compiled SDK builds its adapter here so `command` runs the binary itself: a wrapper                        
+	// such as `go run` would leave an orphan child behind when the harness kills the adapter.                      
+	Build                                                                                       []string            `json:"build,omitempty"`
+	// Optional SDK features this adapter supports. Omitted means none.                                             
+	Capabilities                                                                                []AdapterCapability `json:"capabilities,omitempty"`
+	// Program and arguments, run from `cwd`.                                                                       
+	Command                                                                                     []string            `json:"command"`
+	// Working directory, relative to the repository root.                                                          
+	Cwd                                                                                         string              `json:"cwd"`
+	// Name used by `--adapter` and in the report.                                                                  
+	Name                                                                                        string              `json:"name"`
 }
 
 // Optional, at most once per connection, after `authenticated`: declares
@@ -790,15 +802,19 @@ type ServerFrameTag struct {
 // Connect, authenticate and announce, then deliver work to the scripted handlers. Answered
 // by `connected` or `connect_failed`.
 type StartCommand struct {
-	ConcurrencyCapacity                                         int64             `json:"concurrency_capacity"`
-	DisplayName                                                 *string           `json:"display_name,omitempty"`
-	Handlers                                                    []HandlerScript   `json:"handlers"`
-	RunnerVersion                                               *string           `json:"runner_version,omitempty"`
-	SecretStore                                                 SecretStoreConfig `json:"secret_store"`
-	Token                                                       string            `json:"token"`
-	// The runner WebSocket URL, e.g. as printed by the harness.                  
-	TRONURL                                                     string            `json:"tron_url"`
-	Type                                                        StartCommandType  `json:"type"`
+	ConcurrencyCapacity                                                                        int64             `json:"concurrency_capacity"`
+	DisplayName                                                                                *string           `json:"display_name,omitempty"`
+	Handlers                                                                                   []HandlerScript   `json:"handlers"`
+	// Labels the SDK announces on every connection, passed to the SDK's labels option. Omitted                  
+	// means the SDK is not given the option, so it announces no labels. Only sent to adapters                   
+	// registered with the `labels` capability.                                                                  
+	Labels                                                                                     []string          `json:"labels,omitempty"`
+	RunnerVersion                                                                              *string           `json:"runner_version,omitempty"`
+	SecretStore                                                                                SecretStoreConfig `json:"secret_store"`
+	Token                                                                                      string            `json:"token"`
+	// The runner WebSocket URL, e.g. as printed by the harness.                                                 
+	TRONURL                                                                                    string            `json:"tron_url"`
+	Type                                                                                       StartCommandType  `json:"type"`
 }
 
 // One handler the adapter registers, and what it does when Tron delivers work for its key.
@@ -927,6 +943,15 @@ const (
 	AdapterEventKindReportRejected   AdapterEventKind = "report_rejected"
 	AdapterEventKindStopped          AdapterEventKind = "stopped"
 	AdapterEventKindUnknownHandler   AdapterEventKind = "unknown_handler"
+)
+
+// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+// run only for adapters that declare it and are reported as skipped by capability for the
+// rest. `labels`: the SDK takes runner labels and announces them (`StartCommand.labels`).
+type AdapterCapability string
+
+const (
+	Labels AdapterCapability = "labels"
 )
 
 // A version of the runner protocol defined by Tron.

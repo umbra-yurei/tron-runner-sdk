@@ -3,10 +3,16 @@
 // Tron's capacity-aware dispatch.
 import { handler, ScenarioContext } from "./context.ts";
 import type { DeliveryState } from "./tron-client.ts";
+import type { AdapterCapability } from "../packages/typescript/src/generated/protocol.ts";
 import { PROTOCOL_VERSION } from "../packages/typescript/src/generated/protocol-version.ts";
 
 export interface Scenario {
   name: string;
+  /**
+   * The adapter capability this scenario needs. It runs only for adapters whose registration declares it and is
+   * reported as skipped by capability for the rest.
+   */
+  requires?: AdapterCapability;
   run(context: ScenarioContext): Promise<void>;
 }
 
@@ -21,6 +27,9 @@ const NEVER_FINISHES_MS = 600_000;
 const DRAIN_HANDLER_MS = 300;
 const ACK_HELD_MS = 1_500;
 const UNREACHABLE_URL = "ws://127.0.0.1:1/";
+const PROD_LABEL = "env=prod";
+const TEST_LABEL = "env=test";
+const LABELLED_HANDLER_KEY = "labelled-handler";
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
@@ -261,6 +270,66 @@ export const scenarios: Scenario[] = [
       check(recorded !== -1 && recorded < stopped, "`stopped` must follow the report acknowledgement");
       check(stoppedAfterMs >= ACK_HELD_MS, `stop returned after ${stoppedAfterMs}ms, before the held acknowledgement (${ACK_HELD_MS}ms)`);
       await user.waitForRun(jobId, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+    },
+  },
+  {
+    name: "delivers a job requiring a label only to the runner announcing it",
+    requires: "labels",
+    async run(context) {
+      const user = context.newUser();
+      const prod = await context.connect({
+        token: await user.createWorkerKey("prod", [PROD_LABEL]),
+        labels: [PROD_LABEL],
+        handlers: [handler(LABELLED_HANDLER_KEY, "reply_ok", "ran in prod")],
+      });
+      const test = await context.connect({
+        token: await user.createWorkerKey("test", [TEST_LABEL]),
+        labels: [TEST_LABEL],
+        handlers: [handler(LABELLED_HANDLER_KEY, "reply_ok", "ran in test")],
+      });
+      const prodJob = await user.createRunnerJob({ name: "prod only", handlerKey: LABELLED_HANDLER_KEY, requiredLabels: [PROD_LABEL] });
+      const prodRun = await user.triggerRun(prodJob);
+      await prod.expect("handler_invoked", (event) => event.run_id === prodRun.id);
+      await prod.expect("report_recorded");
+      const finished = await user.waitForRun(prodJob, prodRun.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.deliveries[0]?.outcome, "ok", "the prod run's recorded outcome");
+      checkEqual(finished.deliveries[0]?.outcome_message, "ran in prod", "the prod run's recorded message");
+      // The other way round too, so the prod runner receiving the first job is the label's doing, not the order of connects.
+      const testJob = await user.createRunnerJob({ name: "test only", handlerKey: LABELLED_HANDLER_KEY, requiredLabels: [TEST_LABEL] });
+      const testRun = await user.triggerRun(testJob);
+      await test.expect("handler_invoked", (event) => event.run_id === testRun.id);
+      await user.waitForRun(testJob, testRun.id, ["succeeded"], RUN_TIMEOUT_MS);
+      check(!test.events.some((event) => event.type === "handler_invoked" && event.run_id === prodRun.id), "the test runner ran the prod job");
+      check(!prod.events.some((event) => event.type === "handler_invoked" && event.run_id === testRun.id), "the prod runner ran the test job");
+    },
+  },
+  {
+    name: "rejects an announcement carrying a label the worker key does not allow as a typed announcement_rejected",
+    requires: "labels",
+    async run(context) {
+      const user = context.newUser();
+      const rejected = await context.launch({
+        token: await user.createWorkerKey("test-key", [TEST_LABEL]),
+        labels: [PROD_LABEL],
+        handlers: [handler("widened", "reply_ok", "x")],
+      });
+      checkEqual((await rejected.expect("connect_failed")).reason, "announcement_rejected", "a label outside the key's allowed set");
+      await rejected.expectNone("connected", 500);
+    },
+  },
+  {
+    name: "connects without announcing labels on a key that allows labels and receives an unlabelled job",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("labels-allowed", [PROD_LABEL]),
+        handlers: [handler("unlabelled-handler", "reply_ok", "no labels needed")],
+      });
+      const jobId = await user.createRunnerJob({ name: "unlabelled", handlerKey: "unlabelled-handler" });
+      const run = await user.triggerRun(jobId);
+      await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      const finished = await user.waitForRun(jobId, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.deliveries[0]?.outcome_message, "no labels needed", "the recorded message");
     },
   },
 ];

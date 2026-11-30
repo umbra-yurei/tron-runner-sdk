@@ -24,7 +24,7 @@ function checkoutOf(revision: Revision, repoRoot: string): string {
 
 /** Builds the Tron image for `pin` unless it is already in the local image store, and returns its tag. */
 export async function ensureTronImage(steps: Steps, pin: TronPin, repoRoot: string, scratch: string): Promise<string> {
-  const tag = `localhost/tron-release-conformance:${pin.tron.commit.slice(0, 12)}-${pin.umbraAuth.commit.slice(0, 8)}-${pin.crumaWebApi.commit.slice(0, 8)}`;
+  const tag = `localhost/tron-release-conformance:${pin.tron.commit.slice(0, 12)}-${pin.umbraAuth.commit.slice(0, 8)}-${pin.crumaWebApi.commit.slice(0, 8)}-${pin.crumaContracts.commit.slice(0, 8)}`;
   const present = await steps.run("tron-image-lookup", ["podman", "image", "exists", tag]).then(
     () => true,
     () => false,
@@ -34,7 +34,7 @@ export async function ensureTronImage(steps: Steps, pin: TronPin, repoRoot: stri
   const context = join(scratch, "tron-image-context");
   rmSync(context, { recursive: true, force: true });
   mkdirSync(context, { recursive: true });
-  const sources: [string, Revision][] = [["tron", pin.tron], ["umbra-auth", pin.umbraAuth], ["cruma-web-api", pin.crumaWebApi]];
+  const sources: [string, Revision][] = [["tron", pin.tron], ["umbra-auth", pin.umbraAuth], ["cruma-web-api", pin.crumaWebApi], ["cruma-contracts", pin.crumaContracts]];
   for (const [name, revision] of sources) {
     const archive = join(scratch, `${name}.tar`);
     await steps.run(`tron-source-${name}`, ["git", "-C", checkoutOf(revision, repoRoot), "archive", "--format=tar", "--prefix", `${name}/`, "-o", archive, revision.commit]);
