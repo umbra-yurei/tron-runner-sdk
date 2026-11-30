@@ -33,6 +33,11 @@ runner.stop().await;
   (100 ms doubling to 5 s, see `RunnerBuilder::backoff`) and a fresh authenticate and announce.
 - **Announces** the handler keys you registered with `on`, the concurrency capacity, an optional display name and runner
   version, the SDK version and the protocol version. Tron only sends a job to a runner that announced its handler key.
+- **Carries labels** when you call `RunnerBuilder::labels` (for example `.labels(["env=prod"])`). They are announced on
+  the first connection and again on every reconnect. Tron only delivers a job that requires labels to a runner carrying
+  all of them. Each label must be one the worker key allows: Tron refuses an announcement with any other label, and
+  `connect()` returns `Error::AnnouncementRejected(ProtocolViolation::InvalidAnnouncement)`. Without `labels` the runner
+  announces no labels and only receives jobs that require none.
 - **Accepts immediately.** The moment a delivery arrives the SDK accepts it, before your handler runs, so the delivery
   deadline is met. A refused accept is `Error::AcceptRefused` carrying the generated `AcceptRefusal`, and the handler is
   not run.
