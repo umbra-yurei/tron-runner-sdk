@@ -101,6 +101,7 @@ pub struct RunnerBuilder {
     concurrency_capacity: i64,
     display_name: Option<String>,
     runner_version: Option<String>,
+    labels: Option<Vec<String>>,
     store: Option<Arc<dyn SecretStore>>,
     on_event: EventCallback,
     backoff: Backoff,
@@ -135,6 +136,19 @@ impl RunnerBuilder {
     /// The version of the program using the SDK, announced to Tron.
     pub fn runner_version(mut self, version: impl Into<String>) -> Self {
         self.runner_version = Some(version.into());
+        self
+    }
+
+    /// Labels this runner carries, such as `env=prod`, announced on the first connection and again on every reconnect.
+    /// Tron only delivers a job that requires labels to a runner carrying all of them, and refuses the announcement
+    /// ([`Error::AnnouncementRejected`]) if any label is not one the worker key allows. Without this call the runner
+    /// announces no labels and only receives jobs that require none.
+    pub fn labels<I, L>(mut self, labels: I) -> Self
+    where
+        I: IntoIterator<Item = L>,
+        L: Into<String>,
+    {
+        self.labels = Some(labels.into_iter().map(Into::into).collect());
         self
     }
 
@@ -195,7 +209,7 @@ impl RunnerBuilder {
             concurrency_capacity: Some(self.concurrency_capacity),
             display_name: self.display_name,
             handler_keys: handlers.keys().cloned().collect(),
-            labels: None,
+            labels: self.labels,
             protocol_version: Some(SUPPORTED_PROTOCOL),
             runner_version: self.runner_version,
             sdk_version: Some(SDK_VERSION.to_owned()),
@@ -240,6 +254,7 @@ impl Runner {
             concurrency_capacity: 1,
             display_name: None,
             runner_version: None,
+            labels: None,
             store: None,
             on_event: Arc::new(|_| {}),
             backoff: Backoff::default(),
