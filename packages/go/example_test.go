@@ -50,6 +50,35 @@ func runDocumentedExample(ctx context.Context, reported <-chan struct{}) error {
 	// docs:end
 }
 
+// A runner that carries labels only receives jobs whose required labels it all carries. The worker
+// key must allow every label, or Tron refuses the announcement and Connect returns a *ConnectError.
+func ExampleConfig_labels() {
+	dir, err := os.MkdirTemp("", "tron-secrets")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+	store, err := tronrunner.NewFileSecretStore(dir)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	runner, err := tronrunner.New(tronrunner.Config{
+		BaseURL:     "https://tron.example.com",
+		Token:       "worker-key-token",
+		Labels:      []string{"env=prod", "region=eu"},
+		SecretStore: store,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	_ = runner // Handle and Connect as in the package example
+	fmt.Println("labels are announced on every connection")
+	// Output: labels are announced on every connection
+}
+
 func TestDocumentedExampleRunsADeliveryAndReportsIt(t *testing.T) {
 	const deliveryID = "5b6c1c0e-2f0a-4c8e-9d54-0a7a1d6a2b01"
 	const secret = "the-secret"

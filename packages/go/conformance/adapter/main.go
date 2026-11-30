@@ -158,6 +158,7 @@ func start(command generated.StartCommand) (*tronrunner.Runner, error) {
 		BaseURL:     base,
 		Token:       command.Token,
 		Capacity:    int(command.ConcurrencyCapacity),
+		Labels:      command.Labels,
 		SecretStore: store,
 		Hooks:       hooks,
 	}

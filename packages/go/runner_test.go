@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -66,6 +67,8 @@ func eventually(t *testing.T, what string, cond func() bool) {
 type fakeRunnerHelper struct {
 	ws        *websocket.Conn
 	sessionID string
+	// announcement is what the runner announced on this connection.
+	announcement generated.RunnerAnnouncement
 }
 
 // newFakeRunnerHelper accepts a connection, performs authentication and announcement, and returns a helper.
@@ -106,6 +109,7 @@ func newFakeRunnerHelper(ctx context.Context, ws *websocket.Conn, options fakeRu
 		return nil, fmt.Errorf("read announce: %w", err)
 	}
 	h.ws = ws
+	h.announcement = announce.Announcement
 
 	if options.RejectAnnouncement {
 		violation := generated.InvalidAnnouncement
@@ -1241,6 +1245,83 @@ func TestRunnerReconnect(t *testing.T) {
 	mu.Unlock()
 
 	r.Stop(context.Background())
+}
+
+// announcedLabels connects a runner built from cfg to a fake Tron that drops the first connection
+// after the handshake, waits for the reconnect and returns the labels announced on each of the two
+// connections. A nil entry means the announce frame carried no labels field.
+func announcedLabels(t *testing.T, configure func(*Config)) [][]string {
+	t.Helper()
+	var mu sync.Mutex
+	var announced [][]string
+	var connectionCount atomic.Int32
+
+	fakeTron := newFakeTron(t, func(ctx context.Context, ws *websocket.Conn) error {
+		n := connectionCount.Add(1)
+		helper, err := newFakeRunnerHelper(ctx, ws, fakeRunnerOptions{
+			ExpectHandlerKeys: []string{"handler-1"},
+			ExpectCapacity:    1,
+			SessionID:         fmt.Sprintf("conn-%d", n),
+		})
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		announced = append(announced, helper.announcement.Labels)
+		mu.Unlock()
+		if n == 1 {
+			time.Sleep(50 * time.Millisecond)
+			ws.Close(websocket.StatusNormalClosure, "")
+		}
+		return nil
+	})
+
+	cfg := makeRunnerConfig(t, fakeTron.URL)
+	configure(&cfg)
+	r, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if len(cfg.Labels) > 0 {
+		// New copies the labels: a later change to the caller's slice is not announced.
+		cfg.Labels[0] = "changed=after-new"
+	}
+	if err := r.Handle("handler-1", func(ctx context.Context, d Delivery) Outcome { return Ok("") }); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	eventually(t, "a reconnect", func() bool { mu.Lock(); defer mu.Unlock(); return len(announced) >= 2 })
+	r.Stop(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	return announced[:2]
+}
+
+func TestRunnerAnnouncesLabelsOnFirstConnectAndEveryReconnect(t *testing.T) {
+	announced := announcedLabels(t, func(cfg *Config) { cfg.Labels = []string{"env=prod", "region=eu"} })
+	for i, labels := range announced {
+		if !slices.Equal(labels, []string{"env=prod", "region=eu"}) {
+			t.Fatalf("connection %d announced labels %v, want [env=prod region=eu]", i+1, labels)
+		}
+	}
+}
+
+func TestRunnerAnnouncesNoLabelsByDefault(t *testing.T) {
+	for name, labels := range map[string][]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			announced := announcedLabels(t, func(cfg *Config) { cfg.Labels = labels })
+			for i, got := range announced {
+				if got != nil {
+					t.Fatalf("connection %d announced labels %#v, want the field omitted", i+1, got)
+				}
+			}
+		})
+	}
 }
 
 func TestRunnerStop(t *testing.T) {

@@ -5,6 +5,10 @@
 // secret, runs the registered handler and reports exactly one Ok or Err outcome. The
 // connection is re-established with exponential backoff when it drops.
 //
+// Config.Labels (for example []string{"env=prod"}) are announced on every connection; Tron only
+// delivers a job that requires labels to a runner carrying all of them, and refuses an
+// announcement with a label the worker key does not allow.
+//
 // Every protocol message is a type from the generated package
 // (github.com/umbra-yurei/tron-runner-sdk/packages/go/generated), produced from Tron's
 // published AsyncAPI document; this package contains no hand-written JSON shape. Every

@@ -23,6 +23,13 @@ type Config struct {
 	DisplayName string
 	// RunnerVersion is an optional version of the program embedding this SDK.
 	RunnerVersion string
+	// Labels are announced on the first connection and on every reconnect (for example
+	// []string{"env=prod"}). Tron only delivers a job that requires labels to a runner carrying
+	// all of them, and refuses an announcement carrying a label the worker key does not allow
+	// (*ConnectError with reason announcement_rejected, violation invalid_announcement). Nil or
+	// empty announces no labels; the runner then only receives jobs that require none. New copies
+	// the slice, so changing it afterwards has no effect.
+	Labels []string
 	// SecretStore persists delivery secrets. Nil uses a FileSecretStore in DefaultSecretDirectory().
 	SecretStore SecretStore
 	// Reconnect tunes the exponential backoff used after a connection is lost; zero values use
