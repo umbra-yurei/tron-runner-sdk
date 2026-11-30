@@ -15,6 +15,14 @@ public sealed class RunnerClientOptions
     /// <summary>Optional name shown to the owner next to this runner.</summary>
     public string? DisplayName { get; init; }
 
+    /// <summary>
+    /// Optional runner labels (<c>env=prod</c>) announced on every connection, including each reconnect. Tron
+    /// only sends this runner work whose job requires labels it announced, and rejects the announcement
+    /// (<c>invalid_announcement</c>) when a label is malformed or not allowed by the worker key. <c>null</c>,
+    /// the default, leaves the field out of the announcement. The list is copied when the client is created.
+    /// </summary>
+    public IReadOnlyList<string>? Labels { get; init; }
+
     /// <summary>Optional version of the program using the SDK, shown to the owner.</summary>
     public string? RunnerVersion { get; init; }
 
