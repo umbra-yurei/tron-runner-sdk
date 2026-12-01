@@ -7,11 +7,11 @@ from. Both are emitted into each package by `npm run generate`, so the table bel
 
 | SDK | Registry name | Version | Runner protocol | AsyncAPI document | Git tag | Published |
 | --- | --- | --- | --- | --- | --- | --- |
-| Rust | `cruma-tron-runner` (crates.io) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
-| Python | `cruma-tron-runner` (PyPI) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
-| TypeScript | `@cruma-io/tron-runner` (npm) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
-| .NET | `Cruma.Tron.Runner` (NuGet) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | pending |
-| Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.2.0 | v1 | 0.1.0 | `packages/go/v0.2.0` | pending |
+| Rust | `cruma-tron-runner` (crates.io) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
+| Python | `cruma-tron-runner` (PyPI) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
+| TypeScript | `@cruma-io/tron-runner` (npm) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
+| .NET | `Cruma.Tron.Runner` (NuGet) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
+| Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.2.0 | v1 | 0.1.0 | `packages/go/v0.2.0` | 2026-12-01 |
 
 The "Published" column holds the publish date (UTC); the commit that follows each publish fills it in.
 
