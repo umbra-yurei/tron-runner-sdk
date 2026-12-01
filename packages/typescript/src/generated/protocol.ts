@@ -180,7 +180,13 @@ export interface RunnerAnnouncement {
      * 128 unique keys, each 1–128 bytes and matching
      * `[A-Za-z0-9][A-Za-z0-9_.-]*`.
      */
-    handler_keys:      string[];
+    handler_keys: string[];
+    /**
+     * Jobs this runner declares in code, at most 128. Tron creates or updates
+     * one job per declaration and answers each in `announced`. Omitted or
+     * empty means the runner declares no jobs and every job stays as it is.
+     */
+    jobs?:             JobDeclaration[];
     labels?:           string[];
     protocol_version?: RunnerProtocolVersion | null;
     /**
@@ -197,6 +203,147 @@ export interface RunnerAnnouncement {
 }
 
 /**
+ * One scheduled job a runner declares beside its handler. The job is
+ * identified by its owner, the authenticated worker key and `name`: runners
+ * using another key declare their own copy. The job requires exactly the
+ * worker key's labels, so it is not declared here.
+ */
+export interface JobDeclaration {
+    /**
+     * Cron expression with a seconds field, for example `0 30 5 * * *`.
+     */
+    cron:           string;
+    delivery_mode?: null | DeliveryModeObject;
+    /**
+     * Seconds a runner has to accept a delivery; positive. Omitted means 30.
+     */
+    delivery_timeout_seconds?: number | null;
+    handler_key:               string;
+    /**
+     * Seconds after the scheduled time a result counts as late; positive.
+     * Omitted means 60.
+     */
+    lateness_threshold_seconds?: number | null;
+    /**
+     * Seconds a missed start may still be dispatched, within the scheduler's
+     * published window. Omitted means the scheduler default.
+     */
+    miss_grace_seconds?: number | null;
+    missed_run?:         null | MissedRunObject;
+    /**
+     * The job's name; it must not be blank, and is unique among this
+     * announcement's declarations.
+     */
+    name:            string;
+    notifications?:  JobDeclarationNotifications | null;
+    overlap_policy?: OverlapPolicy;
+    retry_policy?:   RetryPolicy;
+    /**
+     * IANA time-zone name the cron expression is read in. Omitted means UTC.
+     */
+    time_zone?: null | string;
+}
+
+export interface DeliveryModeObject {
+    mode:                   Mode;
+    minimum_success_count?: number | null;
+    count?:                 number;
+    [property: string]: any;
+}
+
+export type Mode = "one_runner" | "every_connected" | "advanced_at_most" | "advanced_at_least";
+
+export interface MissedRunObject {
+    policy: Policy;
+    limit?: number;
+    [property: string]: any;
+}
+
+export type Policy = "skip" | "deferred_until_runner";
+
+/**
+ * The notification part of a job declaration: what to notify on, not who.
+ */
+export interface JobDeclarationNotifications {
+    /**
+     * Events to notify on; at least one.
+     */
+    events: NotificationEvent[];
+    /**
+     * While a failure, miss or late condition persists, repeat the
+     * notification at this interval (seconds). Omitted means notify once.
+     */
+    reminder_interval_seconds?: number | null;
+}
+
+export type NotificationEvent = "failed" | "recovered" | "missed" | "late" | "every_run";
+
+export type OverlapPolicy = "allow" | "skip" | "queue_one";
+
+export interface RetryPolicy {
+    backoff: RetryBackoff;
+    /**
+     * Seconds to wait after the first failed attempt; the base the backoff
+     * kind grows from.
+     */
+    backoff_seconds: number;
+    /**
+     * Total attempts per run, the first one included. 1 means no retries.
+     */
+    max_attempts: number;
+    /**
+     * The longest wait between two attempts, whichever backoff kind is used.
+     */
+    max_backoff_seconds: number;
+    /**
+     * Runner jobs: retry when a pushed delivery is not accepted in time.
+     */
+    on_accept_timeout: boolean;
+    /**
+     * Runner jobs: treat a runner disconnecting mid-run as a failed attempt
+     * and retry it.
+     */
+    on_disconnect: boolean;
+    /**
+     * Runner jobs: retry when the runner reports `Err`.
+     */
+    on_err: boolean;
+    /**
+     * Webhook jobs: re-send an attempt whose outcome is unknown because Tron
+     * stopped while the request was in flight. Only safe when the receiver
+     * deduplicates on `Tron-Delivery-Id`, so it is an explicit opt-in; without
+     * it such a run stays failed and is never re-sent.
+     */
+    on_interrupted: boolean;
+    /**
+     * Webhook jobs: retry when the request could not reach the receiver or
+     * the connection broke before a response.
+     */
+    on_network_error: boolean;
+    /**
+     * Webhook jobs: retry on a 5xx, 408 or 429 answer. A `Retry-After` header
+     * on the answer is honoured when it still fits the run's window.
+     */
+    on_retryable_status: boolean;
+    /**
+     * Webhook jobs: retry when the receiver does not answer in time.
+     */
+    on_timeout: boolean;
+    /**
+     * Webhook jobs: keep a bounded, redacted excerpt of each response body
+     * on its attempt record. Off means no response body is ever stored.
+     */
+    record_response_excerpt: boolean;
+    /**
+     * Webhook jobs: the most bytes of response body an excerpt keeps.
+     */
+    response_excerpt_max_bytes: number;
+    [property: string]: any;
+}
+
+export type RetryBackoff = "fixed" | "exponential";
+
+/**
  * A version of the runner protocol defined by Tron.
  */
 export type RunnerProtocolVersion = "v1";
@@ -207,9 +354,69 @@ export type AnnounceFrameType = "announce";
  * Confirms that this connection's `announce` was retained.
  */
 export interface AnnouncedFrame {
-    type: AnnouncedFrameType;
+    /**
+     * One result per job declaration, in the order they were declared.
+     * Omitted when the announcement declared no jobs.
+     */
+    jobs?: JobDeclarationResult[];
+    type:  AnnouncedFrameType;
     [property: string]: any;
 }
+
+/**
+ * What Tron did with one job declaration of an `announce`.
+ */
+export interface JobDeclarationResult {
+    /**
+     * The declaration's `name`, as sent.
+     */
+    name:    string;
+    outcome: JobDeclarationOutcome;
+}
+
+/**
+ * The result of one job declaration. A refused declaration changes no job
+ * and does not affect the runner's other declarations or handlers.
+ *
+ * The job was created, or changed to match the declaration.
+ *
+ * The job already matched the declaration; nothing was written.
+ *
+ * The declaration was refused and no job was changed.
+ */
+export interface JobDeclarationOutcome {
+    /**
+     * The declared job.
+     */
+    job_id?: string;
+    status:  Status;
+    reason?: JobDeclarationRefusal;
+    [property: string]: any;
+}
+
+/**
+ * Why a job declaration was refused.
+ * invalid_name: The declaration's `name` is blank.
+ * duplicate_name: Another declaration in the same `announce` has this `name`; every
+ * declaration with it is refused.
+ * unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
+ * `handler_keys`.
+ * invalid_cron: The `cron` expression does not parse.
+ * unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
+ * setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
+ * threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
+ * its bounds or naming a webhook-only failure, or notifications without events or with a
+ * reminder interval out of range.
+ * name_managed_elsewhere: The owner already has a job with this `name` that is managed by
+ * hand or by Terraform. A declaration never takes such a job over; rename one of them, or
+ * hand the job to code on purpose.
+ * live_job_limit_reached: Creating the job would exceed the owner's live-job limit.
+ * not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
+ * `announce`.
+ */
+export type JobDeclarationRefusal = "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
+
+export type Status = "applied" | "unchanged" | "refused";
 
 export type AnnouncedFrameType = "announced";
 
@@ -315,6 +522,26 @@ export interface HandlerInvokedEvent {
 export type HandlerInvokedEventType = "handler_invoked";
 
 /**
+ * Typed runner delivery contract.  It replaces the legacy fan-out pair so
+ * clients cannot combine a dispatch policy with an incompatible threshold.
+ */
+export interface JobDeliveryMode {
+    mode:                   Mode;
+    minimum_success_count?: number | null;
+    count?:                 number;
+    [property: string]: any;
+}
+
+/**
+ * What to do when a runner is unavailable at a scheduled time.
+ */
+export interface JobMissedRun {
+    policy: Policy;
+    limit?: number;
+    [property: string]: any;
+}
+
+/**
  * List the accepted-but-unreported deliveries the SDK's store holds. Answered by `pending`.
  */
 export interface ListPendingCommand {
@@ -353,7 +580,8 @@ export interface ProtocolErrorFrame {
  * already_authenticated: `authenticate` was sent again on an authenticated connection.
  * invalid_announcement: The announcement broke a constraint: zero capacity; no, too many,
  * duplicate, blank or oversized handler keys; a blank or oversized display name or runner
- * version; or a blank, oversized or non-semver SDK version.
+ * version; or a blank, oversized or non-semver SDK version; or more than 128 job
+ * declarations.
  * already_announced: `announce` was sent twice on one connection. Reconnect to replace the
  * announcement.
  */
@@ -829,12 +1057,84 @@ export class Convert {
         return JSON.stringify(uncast(value, r("HandlerScript")), null, 2);
     }
 
+    public static toJobDeclaration(json: string): JobDeclaration {
+        return cast(JSON.parse(json), r("JobDeclaration"));
+    }
+
+    public static jobDeclarationToJson(value: JobDeclaration): string {
+        return JSON.stringify(uncast(value, r("JobDeclaration")), null, 2);
+    }
+
+    public static toJobDeclarationNotifications(json: string): JobDeclarationNotifications {
+        return cast(JSON.parse(json), r("JobDeclarationNotifications"));
+    }
+
+    public static jobDeclarationNotificationsToJson(value: JobDeclarationNotifications): string {
+        return JSON.stringify(uncast(value, r("JobDeclarationNotifications")), null, 2);
+    }
+
+    public static toJobDeclarationOutcome(json: string): JobDeclarationOutcome {
+        return cast(JSON.parse(json), r("JobDeclarationOutcome"));
+    }
+
+    public static jobDeclarationOutcomeToJson(value: JobDeclarationOutcome): string {
+        return JSON.stringify(uncast(value, r("JobDeclarationOutcome")), null, 2);
+    }
+
+    public static toJobDeclarationRefusal(json: string): JobDeclarationRefusal {
+        return cast(JSON.parse(json), r("JobDeclarationRefusal"));
+    }
+
+    public static jobDeclarationRefusalToJson(value: JobDeclarationRefusal): string {
+        return JSON.stringify(uncast(value, r("JobDeclarationRefusal")), null, 2);
+    }
+
+    public static toJobDeclarationResult(json: string): JobDeclarationResult {
+        return cast(JSON.parse(json), r("JobDeclarationResult"));
+    }
+
+    public static jobDeclarationResultToJson(value: JobDeclarationResult): string {
+        return JSON.stringify(uncast(value, r("JobDeclarationResult")), null, 2);
+    }
+
+    public static toJobDeliveryMode(json: string): JobDeliveryMode {
+        return cast(JSON.parse(json), r("JobDeliveryMode"));
+    }
+
+    public static jobDeliveryModeToJson(value: JobDeliveryMode): string {
+        return JSON.stringify(uncast(value, r("JobDeliveryMode")), null, 2);
+    }
+
+    public static toJobMissedRun(json: string): JobMissedRun {
+        return cast(JSON.parse(json), r("JobMissedRun"));
+    }
+
+    public static jobMissedRunToJson(value: JobMissedRun): string {
+        return JSON.stringify(uncast(value, r("JobMissedRun")), null, 2);
+    }
+
     public static toListPendingCommand(json: string): ListPendingCommand {
         return cast(JSON.parse(json), r("ListPendingCommand"));
     }
 
     public static listPendingCommandToJson(value: ListPendingCommand): string {
         return JSON.stringify(uncast(value, r("ListPendingCommand")), null, 2);
+    }
+
+    public static toNotificationEvent(json: string): NotificationEvent {
+        return cast(JSON.parse(json), r("NotificationEvent"));
+    }
+
+    public static notificationEventToJson(value: NotificationEvent): string {
+        return JSON.stringify(uncast(value, r("NotificationEvent")), null, 2);
+    }
+
+    public static toOverlapPolicy(json: string): OverlapPolicy {
+        return cast(JSON.parse(json), r("OverlapPolicy"));
+    }
+
+    public static overlapPolicyToJson(value: OverlapPolicy): string {
+        return JSON.stringify(uncast(value, r("OverlapPolicy")), null, 2);
     }
 
     public static toPendingEvent(json: string): PendingEvent {
@@ -923,6 +1223,22 @@ export class Convert {
 
     public static reportRejectionToJson(value: ReportRejection): string {
         return JSON.stringify(uncast(value, r("ReportRejection")), null, 2);
+    }
+
+    public static toRetryBackoff(json: string): RetryBackoff {
+        return cast(JSON.parse(json), r("RetryBackoff"));
+    }
+
+    public static retryBackoffToJson(value: RetryBackoff): string {
+        return JSON.stringify(uncast(value, r("RetryBackoff")), null, 2);
+    }
+
+    public static toRetryPolicy(json: string): RetryPolicy {
+        return cast(JSON.parse(json), r("RetryPolicy"));
+    }
+
+    public static retryPolicyToJson(value: RetryPolicy): string {
+        return JSON.stringify(uncast(value, r("RetryPolicy")), null, 2);
     }
 
     public static toRunOutcome(json: string): RunOutcome {
@@ -1253,13 +1569,66 @@ const typeMap: any = {
         { json: "concurrency_capacity", js: "concurrency_capacity", typ: u(undefined, 0) },
         { json: "display_name", js: "display_name", typ: u(undefined, u(null, "")) },
         { json: "handler_keys", js: "handler_keys", typ: a("") },
+        { json: "jobs", js: "jobs", typ: u(undefined, a(r("JobDeclaration"))) },
         { json: "labels", js: "labels", typ: u(undefined, a("")) },
         { json: "protocol_version", js: "protocol_version", typ: u(undefined, u(r("RunnerProtocolVersion"), null)) },
         { json: "runner_version", js: "runner_version", typ: u(undefined, u(null, "")) },
         { json: "sdk_version", js: "sdk_version", typ: u(undefined, u(null, "")) },
     ], false),
+    "JobDeclaration": o([
+        { json: "cron", js: "cron", typ: "" },
+        { json: "delivery_mode", js: "delivery_mode", typ: u(undefined, u(null, r("DeliveryModeObject"))) },
+        { json: "delivery_timeout_seconds", js: "delivery_timeout_seconds", typ: u(undefined, u(0, null)) },
+        { json: "handler_key", js: "handler_key", typ: "" },
+        { json: "lateness_threshold_seconds", js: "lateness_threshold_seconds", typ: u(undefined, u(0, null)) },
+        { json: "miss_grace_seconds", js: "miss_grace_seconds", typ: u(undefined, u(0, null)) },
+        { json: "missed_run", js: "missed_run", typ: u(undefined, u(null, r("MissedRunObject"))) },
+        { json: "name", js: "name", typ: "" },
+        { json: "notifications", js: "notifications", typ: u(undefined, u(r("JobDeclarationNotifications"), null)) },
+        { json: "overlap_policy", js: "overlap_policy", typ: u(undefined, r("OverlapPolicy")) },
+        { json: "retry_policy", js: "retry_policy", typ: u(undefined, r("RetryPolicy")) },
+        { json: "time_zone", js: "time_zone", typ: u(undefined, u(null, "")) },
+    ], false),
+    "DeliveryModeObject": o([
+        { json: "mode", js: "mode", typ: r("Mode") },
+        { json: "minimum_success_count", js: "minimum_success_count", typ: u(undefined, u(0, null)) },
+        { json: "count", js: "count", typ: u(undefined, 0) },
+    ], "any"),
+    "MissedRunObject": o([
+        { json: "policy", js: "policy", typ: r("Policy") },
+        { json: "limit", js: "limit", typ: u(undefined, 0) },
+    ], "any"),
+    "JobDeclarationNotifications": o([
+        { json: "events", js: "events", typ: a(r("NotificationEvent")) },
+        { json: "reminder_interval_seconds", js: "reminder_interval_seconds", typ: u(undefined, u(0, null)) },
+    ], false),
+    "RetryPolicy": o([
+        { json: "backoff", js: "backoff", typ: r("RetryBackoff") },
+        { json: "backoff_seconds", js: "backoff_seconds", typ: 0 },
+        { json: "max_attempts", js: "max_attempts", typ: 0 },
+        { json: "max_backoff_seconds", js: "max_backoff_seconds", typ: 0 },
+        { json: "on_accept_timeout", js: "on_accept_timeout", typ: true },
+        { json: "on_disconnect", js: "on_disconnect", typ: true },
+        { json: "on_err", js: "on_err", typ: true },
+        { json: "on_interrupted", js: "on_interrupted", typ: true },
+        { json: "on_network_error", js: "on_network_error", typ: true },
+        { json: "on_retryable_status", js: "on_retryable_status", typ: true },
+        { json: "on_timeout", js: "on_timeout", typ: true },
+        { json: "record_response_excerpt", js: "record_response_excerpt", typ: true },
+        { json: "response_excerpt_max_bytes", js: "response_excerpt_max_bytes", typ: 0 },
+    ], "any"),
     "AnnouncedFrame": o([
+        { json: "jobs", js: "jobs", typ: u(undefined, a(r("JobDeclarationResult"))) },
         { json: "type", js: "type", typ: r("AnnouncedFrameType") },
+    ], "any"),
+    "JobDeclarationResult": o([
+        { json: "name", js: "name", typ: "" },
+        { json: "outcome", js: "outcome", typ: r("JobDeclarationOutcome") },
+    ], false),
+    "JobDeclarationOutcome": o([
+        { json: "job_id", js: "job_id", typ: u(undefined, "") },
+        { json: "status", js: "status", typ: r("Status") },
+        { json: "reason", js: "reason", typ: u(undefined, r("JobDeclarationRefusal")) },
     ], "any"),
     "AuthenticateFrame": o([
         { json: "token", js: "token", typ: "" },
@@ -1293,6 +1662,15 @@ const typeMap: any = {
         { json: "run_id", js: "run_id", typ: "" },
         { json: "type", js: "type", typ: r("HandlerInvokedEventType") },
     ], false),
+    "JobDeliveryMode": o([
+        { json: "mode", js: "mode", typ: r("Mode") },
+        { json: "minimum_success_count", js: "minimum_success_count", typ: u(undefined, u(0, null)) },
+        { json: "count", js: "count", typ: u(undefined, 0) },
+    ], "any"),
+    "JobMissedRun": o([
+        { json: "policy", js: "policy", typ: r("Policy") },
+        { json: "limit", js: "limit", typ: u(undefined, 0) },
+    ], "any"),
     "ListPendingCommand": o([
         { json: "type", js: "type", typ: r("ListPendingCommandType") },
     ], false),
@@ -1429,11 +1807,53 @@ const typeMap: any = {
         "stopped",
         "unknown_handler",
     ],
+    "Mode": [
+        "advanced_at_least",
+        "advanced_at_most",
+        "every_connected",
+        "one_runner",
+    ],
+    "Policy": [
+        "deferred_until_runner",
+        "skip",
+    ],
+    "NotificationEvent": [
+        "every_run",
+        "failed",
+        "late",
+        "missed",
+        "recovered",
+    ],
+    "OverlapPolicy": [
+        "allow",
+        "queue_one",
+        "skip",
+    ],
+    "RetryBackoff": [
+        "exponential",
+        "fixed",
+    ],
     "RunnerProtocolVersion": [
         "v1",
     ],
     "AnnounceFrameType": [
         "announce",
+    ],
+    "JobDeclarationRefusal": [
+        "duplicate_name",
+        "invalid_cron",
+        "invalid_name",
+        "live_job_limit_reached",
+        "name_managed_elsewhere",
+        "not_stored",
+        "setting_out_of_range",
+        "unknown_handler_key",
+        "unknown_time_zone",
+    ],
+    "Status": [
+        "applied",
+        "refused",
+        "unchanged",
     ],
     "AnnouncedFrameType": [
         "announced",

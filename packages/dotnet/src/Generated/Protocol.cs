@@ -199,6 +199,15 @@ namespace Cruma.Tron.Runner.Generated
         [JsonPropertyName("handler_keys")]
         public List<string> HandlerKeys { get; set; }
 
+        /// <summary>
+        /// Jobs this runner declares in code, at most 128. Tron creates or updates
+        /// one job per declaration and answers each in `announced`. Omitted or
+        /// empty means the runner declares no jobs and every job stays as it is.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("jobs")]
+        public List<JobDeclaration> Jobs { get; set; }
+
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         [JsonPropertyName("labels")]
         public List<string> Labels { get; set; }
@@ -223,12 +232,258 @@ namespace Cruma.Tron.Runner.Generated
     }
 
     /// <summary>
+    /// One scheduled job a runner declares beside its handler. The job is
+    /// identified by its owner, the authenticated worker key and `name`: runners
+    /// using another key declare their own copy. The job requires exactly the
+    /// worker key's labels, so it is not declared here.
+    /// </summary>
+    public partial class JobDeclaration
+    {
+        /// <summary>
+        /// Cron expression with a seconds field, for example `0 30 5 * * *`.
+        /// </summary>
+        [JsonPropertyName("cron")]
+        public string Cron { get; set; }
+
+        [JsonPropertyName("delivery_mode")]
+        public DeliveryModeClass DeliveryMode { get; set; }
+
+        /// <summary>
+        /// Seconds a runner has to accept a delivery; positive. Omitted means 30.
+        /// </summary>
+        [JsonPropertyName("delivery_timeout_seconds")]
+        public long? DeliveryTimeoutSeconds { get; set; }
+
+        [JsonPropertyName("handler_key")]
+        public string HandlerKey { get; set; }
+
+        /// <summary>
+        /// Seconds after the scheduled time a result counts as late; positive.
+        /// Omitted means 60.
+        /// </summary>
+        [JsonPropertyName("lateness_threshold_seconds")]
+        public long? LatenessThresholdSeconds { get; set; }
+
+        /// <summary>
+        /// Seconds a missed start may still be dispatched, within the scheduler's
+        /// published window. Omitted means the scheduler default.
+        /// </summary>
+        [JsonPropertyName("miss_grace_seconds")]
+        public long? MissGraceSeconds { get; set; }
+
+        [JsonPropertyName("missed_run")]
+        public MissedRunClass MissedRun { get; set; }
+
+        /// <summary>
+        /// The job's name; it must not be blank, and is unique among this
+        /// announcement's declarations.
+        /// </summary>
+        [JsonPropertyName("name")]
+        public string Name { get; set; }
+
+        [JsonPropertyName("notifications")]
+        public JobDeclarationNotifications Notifications { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("overlap_policy")]
+        public OverlapPolicyEnum? OverlapPolicy { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("retry_policy")]
+        public RetryPolicy RetryPolicy { get; set; }
+
+        /// <summary>
+        /// IANA time-zone name the cron expression is read in. Omitted means UTC.
+        /// </summary>
+        [JsonPropertyName("time_zone")]
+        public string TimeZone { get; set; }
+    }
+
+    public partial class DeliveryModeClass
+    {
+        [JsonPropertyName("mode")]
+        public Mode Mode { get; set; }
+
+        [JsonPropertyName("minimum_success_count")]
+        public long? MinimumSuccessCount { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("count")]
+        public long? Count { get; set; }
+    }
+
+    public partial class MissedRunClass
+    {
+        [JsonPropertyName("policy")]
+        public Policy Policy { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("limit")]
+        public long? Limit { get; set; }
+    }
+
+    /// <summary>
+    /// The notification part of a job declaration: what to notify on, not who.
+    /// </summary>
+    public partial class JobDeclarationNotifications
+    {
+        /// <summary>
+        /// Events to notify on; at least one.
+        /// </summary>
+        [JsonPropertyName("events")]
+        public List<NotificationEventElement> Events { get; set; }
+
+        /// <summary>
+        /// While a failure, miss or late condition persists, repeat the
+        /// notification at this interval (seconds). Omitted means notify once.
+        /// </summary>
+        [JsonPropertyName("reminder_interval_seconds")]
+        public long? ReminderIntervalSeconds { get; set; }
+    }
+
+    public partial class RetryPolicy
+    {
+        [JsonPropertyName("backoff")]
+        public RetryBackoffEnum Backoff { get; set; }
+
+        /// <summary>
+        /// Seconds to wait after the first failed attempt; the base the backoff
+        /// kind grows from.
+        /// </summary>
+        [JsonPropertyName("backoff_seconds")]
+        public long BackoffSeconds { get; set; }
+
+        /// <summary>
+        /// Total attempts per run, the first one included. 1 means no retries.
+        /// </summary>
+        [JsonPropertyName("max_attempts")]
+        public long MaxAttempts { get; set; }
+
+        /// <summary>
+        /// The longest wait between two attempts, whichever backoff kind is used.
+        /// </summary>
+        [JsonPropertyName("max_backoff_seconds")]
+        public long MaxBackoffSeconds { get; set; }
+
+        /// <summary>
+        /// Runner jobs: retry when a pushed delivery is not accepted in time.
+        /// </summary>
+        [JsonPropertyName("on_accept_timeout")]
+        public bool OnAcceptTimeout { get; set; }
+
+        /// <summary>
+        /// Runner jobs: treat a runner disconnecting mid-run as a failed attempt
+        /// and retry it.
+        /// </summary>
+        [JsonPropertyName("on_disconnect")]
+        public bool OnDisconnect { get; set; }
+
+        /// <summary>
+        /// Runner jobs: retry when the runner reports `Err`.
+        /// </summary>
+        [JsonPropertyName("on_err")]
+        public bool OnErr { get; set; }
+
+        /// <summary>
+        /// Webhook jobs: re-send an attempt whose outcome is unknown because Tron
+        /// stopped while the request was in flight. Only safe when the receiver
+        /// deduplicates on `Tron-Delivery-Id`, so it is an explicit opt-in; without
+        /// it such a run stays failed and is never re-sent.
+        /// </summary>
+        [JsonPropertyName("on_interrupted")]
+        public bool OnInterrupted { get; set; }
+
+        /// <summary>
+        /// Webhook jobs: retry when the request could not reach the receiver or
+        /// the connection broke before a response.
+        /// </summary>
+        [JsonPropertyName("on_network_error")]
+        public bool OnNetworkError { get; set; }
+
+        /// <summary>
+        /// Webhook jobs: retry on a 5xx, 408 or 429 answer. A `Retry-After` header
+        /// on the answer is honoured when it still fits the run's window.
+        /// </summary>
+        [JsonPropertyName("on_retryable_status")]
+        public bool OnRetryableStatus { get; set; }
+
+        /// <summary>
+        /// Webhook jobs: retry when the receiver does not answer in time.
+        /// </summary>
+        [JsonPropertyName("on_timeout")]
+        public bool OnTimeout { get; set; }
+
+        /// <summary>
+        /// Webhook jobs: keep a bounded, redacted excerpt of each response body
+        /// on its attempt record. Off means no response body is ever stored.
+        /// </summary>
+        [JsonPropertyName("record_response_excerpt")]
+        public bool RecordResponseExcerpt { get; set; }
+
+        /// <summary>
+        /// Webhook jobs: the most bytes of response body an excerpt keeps.
+        /// </summary>
+        [JsonPropertyName("response_excerpt_max_bytes")]
+        public long ResponseExcerptMaxBytes { get; set; }
+    }
+
+    /// <summary>
     /// Confirms that this connection's `announce` was retained.
     /// </summary>
     public partial class AnnouncedFrame
     {
+        /// <summary>
+        /// One result per job declaration, in the order they were declared.
+        /// Omitted when the announcement declared no jobs.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("jobs")]
+        public List<JobDeclarationResult> Jobs { get; set; }
+
         [JsonPropertyName("type")]
         public AnnouncedFrameType Type { get; set; }
+    }
+
+    /// <summary>
+    /// What Tron did with one job declaration of an `announce`.
+    /// </summary>
+    public partial class JobDeclarationResult
+    {
+        /// <summary>
+        /// The declaration's `name`, as sent.
+        /// </summary>
+        [JsonPropertyName("name")]
+        public string Name { get; set; }
+
+        [JsonPropertyName("outcome")]
+        public JobDeclarationOutcome Outcome { get; set; }
+    }
+
+    /// <summary>
+    /// The result of one job declaration. A refused declaration changes no job
+    /// and does not affect the runner's other declarations or handlers.
+    ///
+    /// The job was created, or changed to match the declaration.
+    ///
+    /// The job already matched the declaration; nothing was written.
+    ///
+    /// The declaration was refused and no job was changed.
+    /// </summary>
+    public partial class JobDeclarationOutcome
+    {
+        /// <summary>
+        /// The declared job.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("job_id")]
+        public Guid? JobId { get; set; }
+
+        [JsonPropertyName("status")]
+        public Status Status { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("reason")]
+        public JobDeclarationRefusalEnum? Reason { get; set; }
     }
 
     /// <summary>
@@ -342,6 +597,36 @@ namespace Cruma.Tron.Runner.Generated
 
         [JsonPropertyName("type")]
         public HandlerInvokedEventType Type { get; set; }
+    }
+
+    /// <summary>
+    /// Typed runner delivery contract.  It replaces the legacy fan-out pair so
+    /// clients cannot combine a dispatch policy with an incompatible threshold.
+    /// </summary>
+    public partial class JobDeliveryMode
+    {
+        [JsonPropertyName("mode")]
+        public Mode Mode { get; set; }
+
+        [JsonPropertyName("minimum_success_count")]
+        public long? MinimumSuccessCount { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("count")]
+        public long? Count { get; set; }
+    }
+
+    /// <summary>
+    /// What to do when a runner is unavailable at a scheduled time.
+    /// </summary>
+    public partial class JobMissedRun
+    {
+        [JsonPropertyName("policy")]
+        public Policy Policy { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("limit")]
+        public long? Limit { get; set; }
     }
 
     /// <summary>
@@ -734,12 +1019,46 @@ namespace Cruma.Tron.Runner.Generated
     /// </summary>
     public enum AdapterEventKindEnum { AcceptRefused, ConnectFailed, Connected, DeliveryAccepted, Error, HandlerInvoked, Pending, Ready, ReportRecorded, ReportRejected, Stopped, UnknownHandler };
 
+    public enum Mode { AdvancedAtLeast, AdvancedAtMost, EveryConnected, OneRunner };
+
+    public enum Policy { DeferredUntilRunner, Skip };
+
+    public enum NotificationEventElement { EveryRun, Failed, Late, Missed, Recovered };
+
+    public enum OverlapPolicyEnum { Allow, QueueOne, Skip };
+
+    public enum RetryBackoffEnum { Exponential, Fixed };
+
     /// <summary>
     /// A version of the runner protocol defined by Tron.
     /// </summary>
     public enum RunnerProtocolVersionEnum { V1 };
 
     public enum AnnounceFrameType { Announce };
+
+    /// <summary>
+    /// Why a job declaration was refused.
+    /// invalid_name: The declaration's `name` is blank.
+    /// duplicate_name: Another declaration in the same `announce` has this `name`; every
+    /// declaration with it is refused.
+    /// unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
+    /// `handler_keys`.
+    /// invalid_cron: The `cron` expression does not parse.
+    /// unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
+    /// setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
+    /// threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
+    /// its bounds or naming a webhook-only failure, or notifications without events or with a
+    /// reminder interval out of range.
+    /// name_managed_elsewhere: The owner already has a job with this `name` that is managed by
+    /// hand or by Terraform. A declaration never takes such a job over; rename one of them, or
+    /// hand the job to code on purpose.
+    /// live_job_limit_reached: Creating the job would exceed the owner's live-job limit.
+    /// not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
+    /// `announce`.
+    /// </summary>
+    public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone };
+
+    public enum Status { Applied, Refused, Unchanged };
 
     public enum AnnouncedFrameType { Announced };
 
@@ -778,7 +1097,8 @@ namespace Cruma.Tron.Runner.Generated
     /// already_authenticated: `authenticate` was sent again on an authenticated connection.
     /// invalid_announcement: The announcement broke a constraint: zero capacity; no, too many,
     /// duplicate, blank or oversized handler keys; a blank or oversized display name or runner
-    /// version; or a blank, oversized or non-semver SDK version.
+    /// version; or a blank, oversized or non-semver SDK version; or more than 128 job
+    /// declarations.
     /// already_announced: `announce` was sent twice on one connection. Reconnect to replace the
     /// announcement.
     /// </summary>
@@ -960,9 +1280,54 @@ namespace Cruma.Tron.Runner.Generated
         public static HandlerScript FromJson(string json) => JsonSerializer.Deserialize<HandlerScript>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
+    public partial class JobDeclaration
+    {
+        public static JobDeclaration FromJson(string json) => JsonSerializer.Deserialize<JobDeclaration>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class JobDeclarationNotifications
+    {
+        public static JobDeclarationNotifications FromJson(string json) => JsonSerializer.Deserialize<JobDeclarationNotifications>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class JobDeclarationOutcome
+    {
+        public static JobDeclarationOutcome FromJson(string json) => JsonSerializer.Deserialize<JobDeclarationOutcome>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public class JobDeclarationRefusal
+    {
+        public static JobDeclarationRefusalEnum FromJson(string json) => JsonSerializer.Deserialize<JobDeclarationRefusalEnum>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class JobDeclarationResult
+    {
+        public static JobDeclarationResult FromJson(string json) => JsonSerializer.Deserialize<JobDeclarationResult>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class JobDeliveryMode
+    {
+        public static JobDeliveryMode FromJson(string json) => JsonSerializer.Deserialize<JobDeliveryMode>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class JobMissedRun
+    {
+        public static JobMissedRun FromJson(string json) => JsonSerializer.Deserialize<JobMissedRun>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
     public partial class ListPendingCommand
     {
         public static ListPendingCommand FromJson(string json) => JsonSerializer.Deserialize<ListPendingCommand>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public class NotificationEvent
+    {
+        public static NotificationEventElement FromJson(string json) => JsonSerializer.Deserialize<NotificationEventElement>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public class OverlapPolicy
+    {
+        public static OverlapPolicyEnum FromJson(string json) => JsonSerializer.Deserialize<OverlapPolicyEnum>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
     public partial class PendingEvent
@@ -1018,6 +1383,16 @@ namespace Cruma.Tron.Runner.Generated
     public class ReportRejection
     {
         public static ReportRejectionEnum FromJson(string json) => JsonSerializer.Deserialize<ReportRejectionEnum>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public class RetryBackoff
+    {
+        public static RetryBackoffEnum FromJson(string json) => JsonSerializer.Deserialize<RetryBackoffEnum>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class RetryPolicy
+    {
+        public static RetryPolicy FromJson(string json) => JsonSerializer.Deserialize<RetryPolicy>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
     public partial class RunOutcome
@@ -1126,7 +1501,16 @@ namespace Cruma.Tron.Runner.Generated
         public static string ToJson(this HandlerInvokedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerOutcomeKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerScript self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobDeclaration self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobDeclarationNotifications self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobDeclarationOutcome self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobDeclarationRefusalEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobDeclarationResult self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobDeliveryMode self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobMissedRun self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ListPendingCommand self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this NotificationEventElement self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this OverlapPolicyEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this PendingEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ProtocolErrorFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ProtocolViolationEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1138,6 +1522,8 @@ namespace Cruma.Tron.Runner.Generated
         public static string ToJson(this ReportRejectedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ReportRejectedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ReportRejectionEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this RetryBackoffEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this RetryPolicy self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this RunOutcome self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this RunnerAnnouncement self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this RunnerFrameKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1170,8 +1556,15 @@ namespace Cruma.Tron.Runner.Generated
                 AdapterCommandKindEnumConverter.Singleton,
                 AdapterErrorEventTypeConverter.Singleton,
                 AdapterEventKindEnumConverter.Singleton,
+                ModeConverter.Singleton,
+                PolicyConverter.Singleton,
+                NotificationEventElementConverter.Singleton,
+                OverlapPolicyEnumConverter.Singleton,
+                RetryBackoffEnumConverter.Singleton,
                 RunnerProtocolVersionEnumConverter.Singleton,
                 AnnounceFrameTypeConverter.Singleton,
+                JobDeclarationRefusalEnumConverter.Singleton,
+                StatusConverter.Singleton,
                 AnnouncedFrameTypeConverter.Singleton,
                 AuthenticateFrameTypeConverter.Singleton,
                 AuthenticatedFrameTypeConverter.Singleton,
@@ -1482,6 +1875,206 @@ namespace Cruma.Tron.Runner.Generated
         public static readonly AdapterEventKindEnumConverter Singleton = new AdapterEventKindEnumConverter();
     }
 
+    internal class ModeConverter : JsonConverter<Mode>
+    {
+        public override bool CanConvert(Type t) => t == typeof(Mode);
+
+        public override Mode Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "advanced_at_least":
+                    return Mode.AdvancedAtLeast;
+                case "advanced_at_most":
+                    return Mode.AdvancedAtMost;
+                case "every_connected":
+                    return Mode.EveryConnected;
+                case "one_runner":
+                    return Mode.OneRunner;
+            }
+            throw new Exception("Cannot unmarshal type Mode");
+        }
+
+        public override void Write(Utf8JsonWriter writer, Mode value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case Mode.AdvancedAtLeast:
+                    JsonSerializer.Serialize(writer, "advanced_at_least", options);
+                    return;
+                case Mode.AdvancedAtMost:
+                    JsonSerializer.Serialize(writer, "advanced_at_most", options);
+                    return;
+                case Mode.EveryConnected:
+                    JsonSerializer.Serialize(writer, "every_connected", options);
+                    return;
+                case Mode.OneRunner:
+                    JsonSerializer.Serialize(writer, "one_runner", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type Mode");
+        }
+
+        public static readonly ModeConverter Singleton = new ModeConverter();
+    }
+
+    internal class PolicyConverter : JsonConverter<Policy>
+    {
+        public override bool CanConvert(Type t) => t == typeof(Policy);
+
+        public override Policy Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "deferred_until_runner":
+                    return Policy.DeferredUntilRunner;
+                case "skip":
+                    return Policy.Skip;
+            }
+            throw new Exception("Cannot unmarshal type Policy");
+        }
+
+        public override void Write(Utf8JsonWriter writer, Policy value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case Policy.DeferredUntilRunner:
+                    JsonSerializer.Serialize(writer, "deferred_until_runner", options);
+                    return;
+                case Policy.Skip:
+                    JsonSerializer.Serialize(writer, "skip", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type Policy");
+        }
+
+        public static readonly PolicyConverter Singleton = new PolicyConverter();
+    }
+
+    internal class NotificationEventElementConverter : JsonConverter<NotificationEventElement>
+    {
+        public override bool CanConvert(Type t) => t == typeof(NotificationEventElement);
+
+        public override NotificationEventElement Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "every_run":
+                    return NotificationEventElement.EveryRun;
+                case "failed":
+                    return NotificationEventElement.Failed;
+                case "late":
+                    return NotificationEventElement.Late;
+                case "missed":
+                    return NotificationEventElement.Missed;
+                case "recovered":
+                    return NotificationEventElement.Recovered;
+            }
+            throw new Exception("Cannot unmarshal type NotificationEventElement");
+        }
+
+        public override void Write(Utf8JsonWriter writer, NotificationEventElement value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case NotificationEventElement.EveryRun:
+                    JsonSerializer.Serialize(writer, "every_run", options);
+                    return;
+                case NotificationEventElement.Failed:
+                    JsonSerializer.Serialize(writer, "failed", options);
+                    return;
+                case NotificationEventElement.Late:
+                    JsonSerializer.Serialize(writer, "late", options);
+                    return;
+                case NotificationEventElement.Missed:
+                    JsonSerializer.Serialize(writer, "missed", options);
+                    return;
+                case NotificationEventElement.Recovered:
+                    JsonSerializer.Serialize(writer, "recovered", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type NotificationEventElement");
+        }
+
+        public static readonly NotificationEventElementConverter Singleton = new NotificationEventElementConverter();
+    }
+
+    internal class OverlapPolicyEnumConverter : JsonConverter<OverlapPolicyEnum>
+    {
+        public override bool CanConvert(Type t) => t == typeof(OverlapPolicyEnum);
+
+        public override OverlapPolicyEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "allow":
+                    return OverlapPolicyEnum.Allow;
+                case "queue_one":
+                    return OverlapPolicyEnum.QueueOne;
+                case "skip":
+                    return OverlapPolicyEnum.Skip;
+            }
+            throw new Exception("Cannot unmarshal type OverlapPolicyEnum");
+        }
+
+        public override void Write(Utf8JsonWriter writer, OverlapPolicyEnum value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case OverlapPolicyEnum.Allow:
+                    JsonSerializer.Serialize(writer, "allow", options);
+                    return;
+                case OverlapPolicyEnum.QueueOne:
+                    JsonSerializer.Serialize(writer, "queue_one", options);
+                    return;
+                case OverlapPolicyEnum.Skip:
+                    JsonSerializer.Serialize(writer, "skip", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type OverlapPolicyEnum");
+        }
+
+        public static readonly OverlapPolicyEnumConverter Singleton = new OverlapPolicyEnumConverter();
+    }
+
+    internal class RetryBackoffEnumConverter : JsonConverter<RetryBackoffEnum>
+    {
+        public override bool CanConvert(Type t) => t == typeof(RetryBackoffEnum);
+
+        public override RetryBackoffEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "exponential":
+                    return RetryBackoffEnum.Exponential;
+                case "fixed":
+                    return RetryBackoffEnum.Fixed;
+            }
+            throw new Exception("Cannot unmarshal type RetryBackoffEnum");
+        }
+
+        public override void Write(Utf8JsonWriter writer, RetryBackoffEnum value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case RetryBackoffEnum.Exponential:
+                    JsonSerializer.Serialize(writer, "exponential", options);
+                    return;
+                case RetryBackoffEnum.Fixed:
+                    JsonSerializer.Serialize(writer, "fixed", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type RetryBackoffEnum");
+        }
+
+        public static readonly RetryBackoffEnumConverter Singleton = new RetryBackoffEnumConverter();
+    }
+
     internal class RunnerProtocolVersionEnumConverter : JsonConverter<RunnerProtocolVersionEnum>
     {
         public override bool CanConvert(Type t) => t == typeof(RunnerProtocolVersionEnum);
@@ -1534,6 +2127,114 @@ namespace Cruma.Tron.Runner.Generated
         }
 
         public static readonly AnnounceFrameTypeConverter Singleton = new AnnounceFrameTypeConverter();
+    }
+
+    internal class JobDeclarationRefusalEnumConverter : JsonConverter<JobDeclarationRefusalEnum>
+    {
+        public override bool CanConvert(Type t) => t == typeof(JobDeclarationRefusalEnum);
+
+        public override JobDeclarationRefusalEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "duplicate_name":
+                    return JobDeclarationRefusalEnum.DuplicateName;
+                case "invalid_cron":
+                    return JobDeclarationRefusalEnum.InvalidCron;
+                case "invalid_name":
+                    return JobDeclarationRefusalEnum.InvalidName;
+                case "live_job_limit_reached":
+                    return JobDeclarationRefusalEnum.LiveJobLimitReached;
+                case "name_managed_elsewhere":
+                    return JobDeclarationRefusalEnum.NameManagedElsewhere;
+                case "not_stored":
+                    return JobDeclarationRefusalEnum.NotStored;
+                case "setting_out_of_range":
+                    return JobDeclarationRefusalEnum.SettingOutOfRange;
+                case "unknown_handler_key":
+                    return JobDeclarationRefusalEnum.UnknownHandlerKey;
+                case "unknown_time_zone":
+                    return JobDeclarationRefusalEnum.UnknownTimeZone;
+            }
+            throw new Exception("Cannot unmarshal type JobDeclarationRefusalEnum");
+        }
+
+        public override void Write(Utf8JsonWriter writer, JobDeclarationRefusalEnum value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case JobDeclarationRefusalEnum.DuplicateName:
+                    JsonSerializer.Serialize(writer, "duplicate_name", options);
+                    return;
+                case JobDeclarationRefusalEnum.InvalidCron:
+                    JsonSerializer.Serialize(writer, "invalid_cron", options);
+                    return;
+                case JobDeclarationRefusalEnum.InvalidName:
+                    JsonSerializer.Serialize(writer, "invalid_name", options);
+                    return;
+                case JobDeclarationRefusalEnum.LiveJobLimitReached:
+                    JsonSerializer.Serialize(writer, "live_job_limit_reached", options);
+                    return;
+                case JobDeclarationRefusalEnum.NameManagedElsewhere:
+                    JsonSerializer.Serialize(writer, "name_managed_elsewhere", options);
+                    return;
+                case JobDeclarationRefusalEnum.NotStored:
+                    JsonSerializer.Serialize(writer, "not_stored", options);
+                    return;
+                case JobDeclarationRefusalEnum.SettingOutOfRange:
+                    JsonSerializer.Serialize(writer, "setting_out_of_range", options);
+                    return;
+                case JobDeclarationRefusalEnum.UnknownHandlerKey:
+                    JsonSerializer.Serialize(writer, "unknown_handler_key", options);
+                    return;
+                case JobDeclarationRefusalEnum.UnknownTimeZone:
+                    JsonSerializer.Serialize(writer, "unknown_time_zone", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type JobDeclarationRefusalEnum");
+        }
+
+        public static readonly JobDeclarationRefusalEnumConverter Singleton = new JobDeclarationRefusalEnumConverter();
+    }
+
+    internal class StatusConverter : JsonConverter<Status>
+    {
+        public override bool CanConvert(Type t) => t == typeof(Status);
+
+        public override Status Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "applied":
+                    return Status.Applied;
+                case "refused":
+                    return Status.Refused;
+                case "unchanged":
+                    return Status.Unchanged;
+            }
+            throw new Exception("Cannot unmarshal type Status");
+        }
+
+        public override void Write(Utf8JsonWriter writer, Status value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case Status.Applied:
+                    JsonSerializer.Serialize(writer, "applied", options);
+                    return;
+                case Status.Refused:
+                    JsonSerializer.Serialize(writer, "refused", options);
+                    return;
+                case Status.Unchanged:
+                    JsonSerializer.Serialize(writer, "unchanged", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type Status");
+        }
+
+        public static readonly StatusConverter Singleton = new StatusConverter();
     }
 
     internal class AnnouncedFrameTypeConverter : JsonConverter<AnnouncedFrameType>

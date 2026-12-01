@@ -137,6 +137,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/adopt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["adoptJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}/notification-rules": {
         parameters: {
             query?: never;
@@ -163,6 +179,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["testSendJobNotificationRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["releaseJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -632,6 +664,13 @@ export interface components {
             worker_keys_used: number;
         };
         /**
+         * @description The manager to hand a job to. Only `terraform` is adoptable through the
+         *     API; `hand` is `release`, and `code` is set by a runner's declaration.
+         */
+        AdoptJobRequest: {
+            managed_by: components["schemas"]["JobManager"];
+        };
+        /**
          * @description Error body returned by the API namespace. Typed rather than assembled as
          *     JSON at the call site (ADR-2).
          *
@@ -649,7 +688,7 @@ export interface components {
          *     enum, not a bare string, so clients match on a value the compiler knows.
          * @enum {string}
          */
-        ApiErrorCode: "not_found" | "job_deleted" | "invalid_acting_org" | "forbidden" | "org_membership_unavailable" | "organization_members_unavailable" | "tron_feature_disabled" | "tron_feature_unavailable" | "mcp_unavailable" | "invalid_mcp_request" | "unknown_mcp_tool" | "invalid_job_configuration" | "invalid_notification_rule" | "blocked_webhook_target" | "invalid_worker_api_key_request" | "invalid_admin_usage_range" | "admin_scope_counts_too_large" | "test_event_needs_webhook_job" | "invalid_run_search" | "invalid_timing_range" | "timing_range_too_large" | "credential_generation_failed" | "webhook_signing_secret_unavailable" | "webhook_signing_secret_conflict" | "live_job_limit_reached" | "database_unavailable";
+        ApiErrorCode: "not_found" | "job_deleted" | "job_managed_by_hand" | "job_managed_by_code" | "job_managed_by_terraform" | "invalid_acting_org" | "forbidden" | "org_membership_unavailable" | "organization_members_unavailable" | "tron_feature_disabled" | "tron_feature_unavailable" | "mcp_unavailable" | "invalid_mcp_request" | "unknown_mcp_tool" | "invalid_job_configuration" | "invalid_notification_rule" | "blocked_webhook_target" | "invalid_worker_api_key_request" | "invalid_admin_usage_range" | "admin_scope_counts_too_large" | "test_event_needs_webhook_job" | "invalid_run_search" | "invalid_timing_range" | "timing_range_too_large" | "credential_generation_failed" | "webhook_signing_secret_unavailable" | "webhook_signing_secret_conflict" | "live_job_limit_reached" | "database_unavailable";
         /**
          * @description How the backend authenticates requests.
          *
@@ -758,6 +797,109 @@ export interface components {
          */
         HealthStatus: "ok";
         /**
+         * @description One scheduled job a runner declares beside its handler. The job is
+         *     identified by its owner, the authenticated worker key and `name`: runners
+         *     using another key declare their own copy. The job requires exactly the
+         *     worker key's labels, so it is not declared here.
+         */
+        JobDeclaration: {
+            /** @description Cron expression with a seconds field, for example `0 30 5 * * *`. */
+            cron: string;
+            delivery_mode?: null | components["schemas"]["JobDeliveryMode"];
+            /**
+             * Format: int32
+             * @description Seconds a runner has to accept a delivery; positive. Omitted means 30.
+             */
+            delivery_timeout_seconds?: number | null;
+            /** @description The handler that runs the job; one of the announcement's `handler_keys`. */
+            handler_key: components["schemas"]["RunnerHandlerKey"];
+            /**
+             * Format: int32
+             * @description Seconds after the scheduled time a result counts as late; positive.
+             *     Omitted means 60.
+             */
+            lateness_threshold_seconds?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds a missed start may still be dispatched, within the scheduler's
+             *     published window. Omitted means the scheduler default.
+             */
+            miss_grace_seconds?: number | null;
+            missed_run?: null | components["schemas"]["JobMissedRun"];
+            /**
+             * @description The job's name; it must not be blank, and is unique among this
+             *     announcement's declarations.
+             */
+            name: string;
+            notifications?: null | components["schemas"]["JobDeclarationNotifications"];
+            /** @description What to do when an occurrence is due while an earlier run is active. */
+            overlap_policy?: components["schemas"]["OverlapPolicy"];
+            /** @description Attempts, backoff and retryable failures. Omitted means no retries. */
+            retry_policy?: components["schemas"]["RetryPolicy"];
+            /** @description IANA time-zone name the cron expression is read in. Omitted means UTC. */
+            time_zone?: string | null;
+        };
+        /** @description The notification part of a job declaration: what to notify on, not who. */
+        JobDeclarationNotifications: {
+            /** @description Events to notify on; at least one. */
+            events: components["schemas"]["NotificationEvent"][];
+            /**
+             * Format: int32
+             * @description While a failure, miss or late condition persists, repeat the
+             *     notification at this interval (seconds). Omitted means notify once.
+             */
+            reminder_interval_seconds?: number | null;
+        };
+        /** @description Where a code-managed job's declaration came from. Read-only. */
+        JobDeclarationOriginResponse: {
+            /** @description Hash of the declaration last reconciled into the job. */
+            declaration_hash?: string | null;
+            /** Format: date-time */
+            last_declared_at?: string | null;
+            runner_version?: string | null;
+            sdk_version?: string | null;
+            /**
+             * Format: uuid
+             * @description The worker key whose runner declared the job, if it still exists.
+             */
+            worker_key_id?: string | null;
+        };
+        /**
+         * @description The result of one job declaration. A refused declaration changes no job
+         *     and does not affect the runner's other declarations or handlers.
+         */
+        JobDeclarationOutcome: {
+            /**
+             * Format: uuid
+             * @description The declared job.
+             */
+            job_id: string;
+            /** @enum {string} */
+            status: "applied";
+        } | {
+            /**
+             * Format: uuid
+             * @description The declared job.
+             */
+            job_id: string;
+            /** @enum {string} */
+            status: "unchanged";
+        } | {
+            /** @description Why it was refused. */
+            reason: components["schemas"]["JobDeclarationRefusal"];
+            /** @enum {string} */
+            status: "refused";
+        };
+        /** @description Why a job declaration was refused. */
+        JobDeclarationRefusal: "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
+        /** @description What Tron did with one job declaration of an `announce`. */
+        JobDeclarationResult: {
+            /** @description The declaration's `name`, as sent. */
+            name: string;
+            /** @description The result for that declaration. */
+            outcome: components["schemas"]["JobDeclarationOutcome"];
+        };
+        /**
          * @description Typed runner delivery contract.  It replaces the legacy fan-out pair so
          *     clients cannot combine a dispatch policy with an incompatible threshold.
          */
@@ -798,6 +940,8 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             status_reason?: null | components["schemas"]["RunStatusReason"];
         };
+        /** @enum {string} */
+        JobManager: "hand" | "code" | "terraform";
         /** @description What to do when a runner is unavailable at a scheduled time. */
         JobMissedRun: {
             /** @enum {string} */
@@ -837,6 +981,7 @@ export interface components {
             delivery_timeout_seconds: number;
             /** Format: int32 */
             lateness_threshold_seconds: number;
+            managed_by?: null | components["schemas"]["JobManager"];
             /**
              * Format: int32
              * @description Null retains the scheduler-published default window.
@@ -866,6 +1011,7 @@ export interface components {
         JobResponse: {
             /** Format: date-time */
             created_at: string;
+            declaration_origin?: null | components["schemas"]["JobDeclarationOriginResponse"];
             /**
              * Format: date-time
              * @description When the owner deleted the job; absent for a live job. A deleted job
@@ -886,6 +1032,11 @@ export interface components {
             last_run?: null | components["schemas"]["JobLastRunResponse"];
             /** Format: int32 */
             lateness_threshold_seconds: number;
+            /**
+             * @description Who may change the job's declared fields: its owner by hand, a runner's
+             *     code declaration, or Terraform. Read-only; see adopt and release.
+             */
+            managed_by: components["schemas"]["JobManager"];
             /** Format: int32 */
             miss_grace_seconds?: number | null;
             miss_grace_window: components["schemas"]["MissGraceWindow"];
@@ -1689,6 +1840,12 @@ export interface components {
              */
             handler_keys: components["schemas"]["RunnerHandlerKey"][];
             /**
+             * @description Jobs this runner declares in code, at most 128. Tron creates or updates
+             *     one job per declaration and answers each in `announced`. Omitted or
+             *     empty means the runner declares no jobs and every job stays as it is.
+             */
+            jobs?: components["schemas"]["JobDeclaration"][];
+            /**
              * @description Labels this session elects to carry. They must be a subset of the
              *     authenticated worker key's allowed labels. Omitted means no labels.
              */
@@ -1831,6 +1988,11 @@ export interface components {
              */
             worker_api_key_id: string;
         } | {
+            /**
+             * @description One result per job declaration, in the order they were declared.
+             *     Omitted when the announcement declared no jobs.
+             */
+            jobs?: components["schemas"]["JobDeclarationResult"][];
             /** @enum {string} */
             type: "announced";
         } | {
@@ -2763,6 +2925,74 @@ export interface operations {
             };
         };
     };
+    adoptJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdoptJobRequest"];
+            };
+        };
+        responses: {
+            /** @description The job is now managed by the named manager; its declared fields change only through that manager */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The job is deleted; restore it first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The database is unavailable */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     getJobNotificationRules: {
         parameters: {
             query?: never;
@@ -3056,6 +3286,62 @@ export interface operations {
              *     request was refused
              */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    releaseJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job is managed by hand again and can be edited here */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobResponse"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The job is deleted; restore it first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The database is unavailable */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

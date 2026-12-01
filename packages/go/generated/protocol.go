@@ -245,6 +245,76 @@ func (r *HandlerScript) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
+func UnmarshalJobDeclaration(data []byte) (JobDeclaration, error) {
+	var r JobDeclaration
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeclaration) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobDeclarationNotifications(data []byte) (JobDeclarationNotifications, error) {
+	var r JobDeclarationNotifications
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeclarationNotifications) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobDeclarationOutcome(data []byte) (JobDeclarationOutcome, error) {
+	var r JobDeclarationOutcome
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeclarationOutcome) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobDeclarationRefusal(data []byte) (JobDeclarationRefusal, error) {
+	var r JobDeclarationRefusal
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeclarationRefusal) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobDeclarationResult(data []byte) (JobDeclarationResult, error) {
+	var r JobDeclarationResult
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeclarationResult) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobDeliveryMode(data []byte) (JobDeliveryMode, error) {
+	var r JobDeliveryMode
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeliveryMode) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobMissedRun(data []byte) (JobMissedRun, error) {
+	var r JobMissedRun
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobMissedRun) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
 func UnmarshalListPendingCommand(data []byte) (ListPendingCommand, error) {
 	var r ListPendingCommand
 	err := json.Unmarshal(data, &r)
@@ -252,6 +322,26 @@ func UnmarshalListPendingCommand(data []byte) (ListPendingCommand, error) {
 }
 
 func (r *ListPendingCommand) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalNotificationEvent(data []byte) (NotificationEvent, error) {
+	var r NotificationEvent
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *NotificationEvent) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalOverlapPolicy(data []byte) (OverlapPolicy, error) {
+	var r OverlapPolicy
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *OverlapPolicy) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
@@ -362,6 +452,26 @@ func UnmarshalReportRejection(data []byte) (ReportRejection, error) {
 }
 
 func (r *ReportRejection) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalRetryBackoff(data []byte) (RetryBackoff, error) {
+	var r RetryBackoff
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *RetryBackoff) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalRetryPolicy(data []byte) (RetryPolicy, error) {
+	var r RetryPolicy
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *RetryPolicy) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
@@ -618,6 +728,10 @@ type RunnerAnnouncement struct {
 	// 128 unique keys, each 1–128 bytes and matching                                                                  
 	// `[A-Za-z0-9][A-Za-z0-9_.-]*`.                                                                                   
 	HandlerKeys                                                                                 []string               `json:"handler_keys"`
+	// Jobs this runner declares in code, at most 128. Tron creates or updates                                         
+	// one job per declaration and answers each in `announced`. Omitted or                                             
+	// empty means the runner declares no jobs and every job stays as it is.                                           
+	Jobs                                                                                        []JobDeclaration       `json:"jobs,omitempty"`
 	Labels                                                                                      []string               `json:"labels,omitempty"`
 	ProtocolVersion                                                                             *RunnerProtocolVersion `json:"protocol_version,omitempty"`
 	// Optional runner implementation version, retained as display metadata;                                           
@@ -629,9 +743,118 @@ type RunnerAnnouncement struct {
 	SDKVersion                                                                                  *string                `json:"sdk_version,omitempty"`
 }
 
+// One scheduled job a runner declares beside its handler. The job is
+// identified by its owner, the authenticated worker key and `name`: runners
+// using another key declare their own copy. The job requires exactly the
+// worker key's labels, so it is not declared here.
+type JobDeclaration struct {
+	// Cron expression with a seconds field, for example `0 30 5 * * *`.                                  
+	Cron                                                                     string                       `json:"cron"`
+	DeliveryMode                                                             *DeliveryModeClass           `json:"delivery_mode,omitempty"`
+	// Seconds a runner has to accept a delivery; positive. Omitted means 30.                             
+	DeliveryTimeoutSeconds                                                   *int64                       `json:"delivery_timeout_seconds,omitempty"`
+	HandlerKey                                                               string                       `json:"handler_key"`
+	// Seconds after the scheduled time a result counts as late; positive.                                
+	// Omitted means 60.                                                                                  
+	LatenessThresholdSeconds                                                 *int64                       `json:"lateness_threshold_seconds,omitempty"`
+	// Seconds a missed start may still be dispatched, within the scheduler's                             
+	// published window. Omitted means the scheduler default.                                             
+	MissGraceSeconds                                                         *int64                       `json:"miss_grace_seconds,omitempty"`
+	MissedRun                                                                *MissedRunClass              `json:"missed_run,omitempty"`
+	// The job's name; it must not be blank, and is unique among this                                     
+	// announcement's declarations.                                                                       
+	Name                                                                     string                       `json:"name"`
+	Notifications                                                            *JobDeclarationNotifications `json:"notifications,omitempty"`
+	OverlapPolicy                                                            *OverlapPolicy               `json:"overlap_policy,omitempty"`
+	RetryPolicy                                                              *RetryPolicy                 `json:"retry_policy,omitempty"`
+	// IANA time-zone name the cron expression is read in. Omitted means UTC.                             
+	TimeZone                                                                 *string                      `json:"time_zone,omitempty"`
+}
+
+type DeliveryModeClass struct {
+	Mode                Mode   `json:"mode"`
+	MinimumSuccessCount *int64 `json:"minimum_success_count,omitempty"`
+	Count               *int64 `json:"count,omitempty"`
+}
+
+type MissedRunClass struct {
+	Policy Policy `json:"policy"`
+	Limit  *int64 `json:"limit,omitempty"`
+}
+
+// The notification part of a job declaration: what to notify on, not who.
+type JobDeclarationNotifications struct {
+	// Events to notify on; at least one.                                                     
+	Events                                                                []NotificationEvent `json:"events"`
+	// While a failure, miss or late condition persists, repeat the                           
+	// notification at this interval (seconds). Omitted means notify once.                    
+	ReminderIntervalSeconds                                               *int64              `json:"reminder_interval_seconds,omitempty"`
+}
+
+type RetryPolicy struct {
+	Backoff                                                                    RetryBackoff `json:"backoff"`
+	// Seconds to wait after the first failed attempt; the base the backoff                 
+	// kind grows from.                                                                     
+	BackoffSeconds                                                             int64        `json:"backoff_seconds"`
+	// Total attempts per run, the first one included. 1 means no retries.                  
+	MaxAttempts                                                                int64        `json:"max_attempts"`
+	// The longest wait between two attempts, whichever backoff kind is used.               
+	MaxBackoffSeconds                                                          int64        `json:"max_backoff_seconds"`
+	// Runner jobs: retry when a pushed delivery is not accepted in time.                   
+	OnAcceptTimeout                                                            bool         `json:"on_accept_timeout"`
+	// Runner jobs: treat a runner disconnecting mid-run as a failed attempt                
+	// and retry it.                                                                        
+	OnDisconnect                                                               bool         `json:"on_disconnect"`
+	// Runner jobs: retry when the runner reports `Err`.                                    
+	OnErr                                                                      bool         `json:"on_err"`
+	// Webhook jobs: re-send an attempt whose outcome is unknown because Tron               
+	// stopped while the request was in flight. Only safe when the receiver                 
+	// deduplicates on `Tron-Delivery-Id`, so it is an explicit opt-in; without             
+	// it such a run stays failed and is never re-sent.                                     
+	OnInterrupted                                                              bool         `json:"on_interrupted"`
+	// Webhook jobs: retry when the request could not reach the receiver or                 
+	// the connection broke before a response.                                              
+	OnNetworkError                                                             bool         `json:"on_network_error"`
+	// Webhook jobs: retry on a 5xx, 408 or 429 answer. A `Retry-After` header              
+	// on the answer is honoured when it still fits the run's window.                       
+	OnRetryableStatus                                                          bool         `json:"on_retryable_status"`
+	// Webhook jobs: retry when the receiver does not answer in time.                       
+	OnTimeout                                                                  bool         `json:"on_timeout"`
+	// Webhook jobs: keep a bounded, redacted excerpt of each response body                 
+	// on its attempt record. Off means no response body is ever stored.                    
+	RecordResponseExcerpt                                                      bool         `json:"record_response_excerpt"`
+	// Webhook jobs: the most bytes of response body an excerpt keeps.                      
+	ResponseExcerptMaxBytes                                                    int64        `json:"response_excerpt_max_bytes"`
+}
+
 // Confirms that this connection's `announce` was retained.
 type AnnouncedFrame struct {
-	Type AnnouncedFrameType `json:"type"`
+	// One result per job declaration, in the order they were declared.                       
+	// Omitted when the announcement declared no jobs.                                        
+	Jobs                                                               []JobDeclarationResult `json:"jobs,omitempty"`
+	Type                                                               AnnouncedFrameType     `json:"type"`
+}
+
+// What Tron did with one job declaration of an `announce`.
+type JobDeclarationResult struct {
+	// The declaration's `name`, as sent.                      
+	Name                                 string                `json:"name"`
+	Outcome                              JobDeclarationOutcome `json:"outcome"`
+}
+
+// The result of one job declaration. A refused declaration changes no job
+// and does not affect the runner's other declarations or handlers.
+//
+// The job was created, or changed to match the declaration.
+//
+// The job already matched the declaration; nothing was written.
+//
+// The declaration was refused and no job was changed.
+type JobDeclarationOutcome struct {
+	// The declared job.                       
+	JobID               *string                `json:"job_id,omitempty"`
+	Status              Status                 `json:"status"`
+	Reason              *JobDeclarationRefusal `json:"reason,omitempty"`
 }
 
 // Must be the first frame on a new connection. Anything else, or no
@@ -689,6 +912,20 @@ type HandlerInvokedEvent struct {
 	JobName    string                  `json:"job_name"`
 	RunID      string                  `json:"run_id"`
 	Type       HandlerInvokedEventType `json:"type"`
+}
+
+// Typed runner delivery contract.  It replaces the legacy fan-out pair so
+// clients cannot combine a dispatch policy with an incompatible threshold.
+type JobDeliveryMode struct {
+	Mode                Mode   `json:"mode"`
+	MinimumSuccessCount *int64 `json:"minimum_success_count,omitempty"`
+	Count               *int64 `json:"count,omitempty"`
+}
+
+// What to do when a runner is unavailable at a scheduled time.
+type JobMissedRun struct {
+	Policy Policy `json:"policy"`
+	Limit  *int64 `json:"limit,omitempty"`
 }
 
 // List the accepted-but-unreported deliveries the SDK's store holds. Answered by `pending`.
@@ -932,6 +1169,47 @@ const (
 	AdapterEventKindUnknownHandler   AdapterEventKind = "unknown_handler"
 )
 
+type Mode string
+
+const (
+	AdvancedAtLeast Mode = "advanced_at_least"
+	AdvancedAtMost  Mode = "advanced_at_most"
+	EveryConnected  Mode = "every_connected"
+	OneRunner       Mode = "one_runner"
+)
+
+type Policy string
+
+const (
+	DeferredUntilRunner Policy = "deferred_until_runner"
+	PolicySkip          Policy = "skip"
+)
+
+type NotificationEvent string
+
+const (
+	EveryRun  NotificationEvent = "every_run"
+	Failed    NotificationEvent = "failed"
+	Late      NotificationEvent = "late"
+	Missed    NotificationEvent = "missed"
+	Recovered NotificationEvent = "recovered"
+)
+
+type OverlapPolicy string
+
+const (
+	Allow             OverlapPolicy = "allow"
+	OverlapPolicySkip OverlapPolicy = "skip"
+	QueueOne          OverlapPolicy = "queue_one"
+)
+
+type RetryBackoff string
+
+const (
+	Exponential RetryBackoff = "exponential"
+	Fixed       RetryBackoff = "fixed"
+)
+
 // A version of the runner protocol defined by Tron.
 type RunnerProtocolVersion string
 
@@ -943,6 +1221,46 @@ type AnnounceFrameType string
 
 const (
 	TypeAnnounce AnnounceFrameType = "announce"
+)
+
+// Why a job declaration was refused.
+// invalid_name: The declaration's `name` is blank.
+// duplicate_name: Another declaration in the same `announce` has this `name`; every
+// declaration with it is refused.
+// unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
+// `handler_keys`.
+// invalid_cron: The `cron` expression does not parse.
+// unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
+// setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
+// threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
+// its bounds or naming a webhook-only failure, or notifications without events or with a
+// reminder interval out of range.
+// name_managed_elsewhere: The owner already has a job with this `name` that is managed by
+// hand or by Terraform. A declaration never takes such a job over; rename one of them, or
+// hand the job to code on purpose.
+// live_job_limit_reached: Creating the job would exceed the owner's live-job limit.
+// not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
+// `announce`.
+type JobDeclarationRefusal string
+
+const (
+	DuplicateName        JobDeclarationRefusal = "duplicate_name"
+	InvalidCron          JobDeclarationRefusal = "invalid_cron"
+	InvalidName          JobDeclarationRefusal = "invalid_name"
+	LiveJobLimitReached  JobDeclarationRefusal = "live_job_limit_reached"
+	NameManagedElsewhere JobDeclarationRefusal = "name_managed_elsewhere"
+	NotStored            JobDeclarationRefusal = "not_stored"
+	SettingOutOfRange    JobDeclarationRefusal = "setting_out_of_range"
+	UnknownHandlerKey    JobDeclarationRefusal = "unknown_handler_key"
+	UnknownTimeZone      JobDeclarationRefusal = "unknown_time_zone"
+)
+
+type Status string
+
+const (
+	Applied   Status = "applied"
+	Refused   Status = "refused"
+	Unchanged Status = "unchanged"
 )
 
 type AnnouncedFrameType string
@@ -1025,7 +1343,8 @@ const (
 // already_authenticated: `authenticate` was sent again on an authenticated connection.
 // invalid_announcement: The announcement broke a constraint: zero capacity; no, too many,
 // duplicate, blank or oversized handler keys; a blank or oversized display name or runner
-// version; or a blank, oversized or non-semver SDK version.
+// version; or a blank, oversized or non-semver SDK version; or more than 128 job
+// declarations.
 // already_announced: `announce` was sent twice on one connection. Reconnect to replace the
 // announcement.
 type ProtocolViolation string

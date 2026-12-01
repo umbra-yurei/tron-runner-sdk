@@ -332,6 +332,268 @@ class AdapterRegistry:
         return result
 
 
+class Mode(Enum):
+    ADVANCED_AT_LEAST = "advanced_at_least"
+    ADVANCED_AT_MOST = "advanced_at_most"
+    EVERY_CONNECTED = "every_connected"
+    ONE_RUNNER = "one_runner"
+
+
+@dataclass
+class DeliveryModeClass:
+    mode: Mode
+    minimum_success_count: Optional[int] = None
+    count: Optional[int] = None
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'DeliveryModeClass':
+        assert isinstance(obj, dict)
+        mode = Mode(obj.get("mode"))
+        minimum_success_count = from_union([from_int, from_none], obj.get("minimum_success_count"))
+        count = from_union([from_int, from_none], obj.get("count"))
+        return DeliveryModeClass(mode, minimum_success_count, count)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["mode"] = to_enum(Mode, self.mode)
+        if self.minimum_success_count is not None:
+            result["minimum_success_count"] = from_union([from_int, from_none], self.minimum_success_count)
+        if self.count is not None:
+            result["count"] = from_union([from_int, from_none], self.count)
+        return result
+
+
+class Policy(Enum):
+    DEFERRED_UNTIL_RUNNER = "deferred_until_runner"
+    SKIP = "skip"
+
+
+@dataclass
+class MissedRunClass:
+    policy: Policy
+    limit: Optional[int] = None
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'MissedRunClass':
+        assert isinstance(obj, dict)
+        policy = Policy(obj.get("policy"))
+        limit = from_union([from_int, from_none], obj.get("limit"))
+        return MissedRunClass(policy, limit)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["policy"] = to_enum(Policy, self.policy)
+        if self.limit is not None:
+            result["limit"] = from_union([from_int, from_none], self.limit)
+        return result
+
+
+class NotificationEvent(Enum):
+    EVERY_RUN = "every_run"
+    FAILED = "failed"
+    LATE = "late"
+    MISSED = "missed"
+    RECOVERED = "recovered"
+
+
+@dataclass
+class JobDeclarationNotifications:
+    """The notification part of a job declaration: what to notify on, not who."""
+
+    events: List[NotificationEvent]
+    """Events to notify on; at least one."""
+
+    reminder_interval_seconds: Optional[int] = None
+    """While a failure, miss or late condition persists, repeat the
+    notification at this interval (seconds). Omitted means notify once.
+    """
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'JobDeclarationNotifications':
+        assert isinstance(obj, dict)
+        events = from_list(NotificationEvent, obj.get("events"))
+        reminder_interval_seconds = from_union([from_int, from_none], obj.get("reminder_interval_seconds"))
+        return JobDeclarationNotifications(events, reminder_interval_seconds)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["events"] = from_list(lambda x: to_enum(NotificationEvent, x), self.events)
+        if self.reminder_interval_seconds is not None:
+            result["reminder_interval_seconds"] = from_union([from_int, from_none], self.reminder_interval_seconds)
+        return result
+
+
+class OverlapPolicy(Enum):
+    ALLOW = "allow"
+    QUEUE_ONE = "queue_one"
+    SKIP = "skip"
+
+
+class RetryBackoff(Enum):
+    EXPONENTIAL = "exponential"
+    FIXED = "fixed"
+
+
+@dataclass
+class RetryPolicy:
+    backoff: RetryBackoff
+    backoff_seconds: int
+    """Seconds to wait after the first failed attempt; the base the backoff
+    kind grows from.
+    """
+    max_attempts: int
+    """Total attempts per run, the first one included. 1 means no retries."""
+
+    max_backoff_seconds: int
+    """The longest wait between two attempts, whichever backoff kind is used."""
+
+    on_accept_timeout: bool
+    """Runner jobs: retry when a pushed delivery is not accepted in time."""
+
+    on_disconnect: bool
+    """Runner jobs: treat a runner disconnecting mid-run as a failed attempt
+    and retry it.
+    """
+    on_err: bool
+    """Runner jobs: retry when the runner reports `Err`."""
+
+    on_interrupted: bool
+    """Webhook jobs: re-send an attempt whose outcome is unknown because Tron
+    stopped while the request was in flight. Only safe when the receiver
+    deduplicates on `Tron-Delivery-Id`, so it is an explicit opt-in; without
+    it such a run stays failed and is never re-sent.
+    """
+    on_network_error: bool
+    """Webhook jobs: retry when the request could not reach the receiver or
+    the connection broke before a response.
+    """
+    on_retryable_status: bool
+    """Webhook jobs: retry on a 5xx, 408 or 429 answer. A `Retry-After` header
+    on the answer is honoured when it still fits the run's window.
+    """
+    on_timeout: bool
+    """Webhook jobs: retry when the receiver does not answer in time."""
+
+    record_response_excerpt: bool
+    """Webhook jobs: keep a bounded, redacted excerpt of each response body
+    on its attempt record. Off means no response body is ever stored.
+    """
+    response_excerpt_max_bytes: int
+    """Webhook jobs: the most bytes of response body an excerpt keeps."""
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'RetryPolicy':
+        assert isinstance(obj, dict)
+        backoff = RetryBackoff(obj.get("backoff"))
+        backoff_seconds = from_int(obj.get("backoff_seconds"))
+        max_attempts = from_int(obj.get("max_attempts"))
+        max_backoff_seconds = from_int(obj.get("max_backoff_seconds"))
+        on_accept_timeout = from_bool(obj.get("on_accept_timeout"))
+        on_disconnect = from_bool(obj.get("on_disconnect"))
+        on_err = from_bool(obj.get("on_err"))
+        on_interrupted = from_bool(obj.get("on_interrupted"))
+        on_network_error = from_bool(obj.get("on_network_error"))
+        on_retryable_status = from_bool(obj.get("on_retryable_status"))
+        on_timeout = from_bool(obj.get("on_timeout"))
+        record_response_excerpt = from_bool(obj.get("record_response_excerpt"))
+        response_excerpt_max_bytes = from_int(obj.get("response_excerpt_max_bytes"))
+        return RetryPolicy(backoff, backoff_seconds, max_attempts, max_backoff_seconds, on_accept_timeout, on_disconnect, on_err, on_interrupted, on_network_error, on_retryable_status, on_timeout, record_response_excerpt, response_excerpt_max_bytes)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["backoff"] = to_enum(RetryBackoff, self.backoff)
+        result["backoff_seconds"] = from_int(self.backoff_seconds)
+        result["max_attempts"] = from_int(self.max_attempts)
+        result["max_backoff_seconds"] = from_int(self.max_backoff_seconds)
+        result["on_accept_timeout"] = from_bool(self.on_accept_timeout)
+        result["on_disconnect"] = from_bool(self.on_disconnect)
+        result["on_err"] = from_bool(self.on_err)
+        result["on_interrupted"] = from_bool(self.on_interrupted)
+        result["on_network_error"] = from_bool(self.on_network_error)
+        result["on_retryable_status"] = from_bool(self.on_retryable_status)
+        result["on_timeout"] = from_bool(self.on_timeout)
+        result["record_response_excerpt"] = from_bool(self.record_response_excerpt)
+        result["response_excerpt_max_bytes"] = from_int(self.response_excerpt_max_bytes)
+        return result
+
+
+@dataclass
+class JobDeclaration:
+    """One scheduled job a runner declares beside its handler. The job is
+    identified by its owner, the authenticated worker key and `name`: runners
+    using another key declare their own copy. The job requires exactly the
+    worker key's labels, so it is not declared here.
+    """
+    cron: str
+    """Cron expression with a seconds field, for example `0 30 5 * * *`."""
+
+    handler_key: str
+    name: str
+    """The job's name; it must not be blank, and is unique among this
+    announcement's declarations.
+    """
+    delivery_mode: Optional[DeliveryModeClass] = None
+    delivery_timeout_seconds: Optional[int] = None
+    """Seconds a runner has to accept a delivery; positive. Omitted means 30."""
+
+    lateness_threshold_seconds: Optional[int] = None
+    """Seconds after the scheduled time a result counts as late; positive.
+    Omitted means 60.
+    """
+    miss_grace_seconds: Optional[int] = None
+    """Seconds a missed start may still be dispatched, within the scheduler's
+    published window. Omitted means the scheduler default.
+    """
+    missed_run: Optional[MissedRunClass] = None
+    notifications: Optional[JobDeclarationNotifications] = None
+    overlap_policy: Optional[OverlapPolicy] = None
+    retry_policy: Optional[RetryPolicy] = None
+    time_zone: Optional[str] = None
+    """IANA time-zone name the cron expression is read in. Omitted means UTC."""
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'JobDeclaration':
+        assert isinstance(obj, dict)
+        cron = from_str(obj.get("cron"))
+        handler_key = from_str(obj.get("handler_key"))
+        name = from_str(obj.get("name"))
+        delivery_mode = from_union([DeliveryModeClass.from_dict, from_none], obj.get("delivery_mode"))
+        delivery_timeout_seconds = from_union([from_int, from_none], obj.get("delivery_timeout_seconds"))
+        lateness_threshold_seconds = from_union([from_int, from_none], obj.get("lateness_threshold_seconds"))
+        miss_grace_seconds = from_union([from_int, from_none], obj.get("miss_grace_seconds"))
+        missed_run = from_union([MissedRunClass.from_dict, from_none], obj.get("missed_run"))
+        notifications = from_union([JobDeclarationNotifications.from_dict, from_none], obj.get("notifications"))
+        overlap_policy = from_union([OverlapPolicy, from_none], obj.get("overlap_policy"))
+        retry_policy = from_union([RetryPolicy.from_dict, from_none], obj.get("retry_policy"))
+        time_zone = from_union([from_none, from_str], obj.get("time_zone"))
+        return JobDeclaration(cron, handler_key, name, delivery_mode, delivery_timeout_seconds, lateness_threshold_seconds, miss_grace_seconds, missed_run, notifications, overlap_policy, retry_policy, time_zone)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["cron"] = from_str(self.cron)
+        result["handler_key"] = from_str(self.handler_key)
+        result["name"] = from_str(self.name)
+        if self.delivery_mode is not None:
+            result["delivery_mode"] = from_union([lambda x: to_class(DeliveryModeClass, x), from_none], self.delivery_mode)
+        if self.delivery_timeout_seconds is not None:
+            result["delivery_timeout_seconds"] = from_union([from_int, from_none], self.delivery_timeout_seconds)
+        if self.lateness_threshold_seconds is not None:
+            result["lateness_threshold_seconds"] = from_union([from_int, from_none], self.lateness_threshold_seconds)
+        if self.miss_grace_seconds is not None:
+            result["miss_grace_seconds"] = from_union([from_int, from_none], self.miss_grace_seconds)
+        if self.missed_run is not None:
+            result["missed_run"] = from_union([lambda x: to_class(MissedRunClass, x), from_none], self.missed_run)
+        if self.notifications is not None:
+            result["notifications"] = from_union([lambda x: to_class(JobDeclarationNotifications, x), from_none], self.notifications)
+        if self.overlap_policy is not None:
+            result["overlap_policy"] = from_union([lambda x: to_enum(OverlapPolicy, x), from_none], self.overlap_policy)
+        if self.retry_policy is not None:
+            result["retry_policy"] = from_union([lambda x: to_class(RetryPolicy, x), from_none], self.retry_policy)
+        if self.time_zone is not None:
+            result["time_zone"] = from_union([from_none, from_str], self.time_zone)
+        return result
+
+
 class RunnerProtocolVersion(Enum):
     """A version of the runner protocol defined by Tron."""
 
@@ -355,6 +617,11 @@ class RunnerAnnouncement:
     """Optional human-readable name shown to the owner; a supplied value is
     non-blank and at most 128 bytes long.
     """
+    jobs: Optional[List[JobDeclaration]] = None
+    """Jobs this runner declares in code, at most 128. Tron creates or updates
+    one job per declaration and answers each in `announced`. Omitted or
+    empty means the runner declares no jobs and every job stays as it is.
+    """
     labels: Optional[List[str]] = None
     protocol_version: Optional[RunnerProtocolVersion] = None
     runner_version: Optional[str] = None
@@ -373,11 +640,12 @@ class RunnerAnnouncement:
         handler_keys = from_list(from_str, obj.get("handler_keys"))
         concurrency_capacity = from_union([from_int, from_none], obj.get("concurrency_capacity"))
         display_name = from_union([from_none, from_str], obj.get("display_name"))
+        jobs = from_union([lambda x: from_list(JobDeclaration.from_dict, x), from_none], obj.get("jobs"))
         labels = from_union([lambda x: from_list(from_str, x), from_none], obj.get("labels"))
         protocol_version = from_union([from_none, RunnerProtocolVersion], obj.get("protocol_version"))
         runner_version = from_union([from_none, from_str], obj.get("runner_version"))
         sdk_version = from_union([from_none, from_str], obj.get("sdk_version"))
-        return RunnerAnnouncement(handler_keys, concurrency_capacity, display_name, labels, protocol_version, runner_version, sdk_version)
+        return RunnerAnnouncement(handler_keys, concurrency_capacity, display_name, jobs, labels, protocol_version, runner_version, sdk_version)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -386,6 +654,8 @@ class RunnerAnnouncement:
             result["concurrency_capacity"] = from_union([from_int, from_none], self.concurrency_capacity)
         if self.display_name is not None:
             result["display_name"] = from_union([from_none, from_str], self.display_name)
+        if self.jobs is not None:
+            result["jobs"] = from_union([lambda x: from_list(lambda x: to_class(JobDeclaration, x), x), from_none], self.jobs)
         if self.labels is not None:
             result["labels"] = from_union([lambda x: from_list(from_str, x), from_none], self.labels)
         if self.protocol_version is not None:
@@ -424,6 +694,101 @@ class AnnounceFrame:
         return result
 
 
+class JobDeclarationRefusal(Enum):
+    """Why a job declaration was refused.
+    invalid_name: The declaration's `name` is blank.
+    duplicate_name: Another declaration in the same `announce` has this `name`; every
+    declaration with it is refused.
+    unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
+    `handler_keys`.
+    invalid_cron: The `cron` expression does not parse.
+    unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
+    setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
+    threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
+    its bounds or naming a webhook-only failure, or notifications without events or with a
+    reminder interval out of range.
+    name_managed_elsewhere: The owner already has a job with this `name` that is managed by
+    hand or by Terraform. A declaration never takes such a job over; rename one of them, or
+    hand the job to code on purpose.
+    live_job_limit_reached: Creating the job would exceed the owner's live-job limit.
+    not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
+    `announce`.
+    """
+    DUPLICATE_NAME = "duplicate_name"
+    INVALID_CRON = "invalid_cron"
+    INVALID_NAME = "invalid_name"
+    LIVE_JOB_LIMIT_REACHED = "live_job_limit_reached"
+    NAME_MANAGED_ELSEWHERE = "name_managed_elsewhere"
+    NOT_STORED = "not_stored"
+    SETTING_OUT_OF_RANGE = "setting_out_of_range"
+    UNKNOWN_HANDLER_KEY = "unknown_handler_key"
+    UNKNOWN_TIME_ZONE = "unknown_time_zone"
+
+
+class Status(Enum):
+    APPLIED = "applied"
+    REFUSED = "refused"
+    UNCHANGED = "unchanged"
+
+
+@dataclass
+class JobDeclarationOutcome:
+    """The result of one job declaration. A refused declaration changes no job
+    and does not affect the runner's other declarations or handlers.
+    
+    The job was created, or changed to match the declaration.
+    
+    The job already matched the declaration; nothing was written.
+    
+    The declaration was refused and no job was changed.
+    """
+    status: Status
+    job_id: Optional[UUID] = None
+    """The declared job."""
+
+    reason: Optional[JobDeclarationRefusal] = None
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'JobDeclarationOutcome':
+        assert isinstance(obj, dict)
+        status = Status(obj.get("status"))
+        job_id = from_union([lambda x: UUID(x), from_none], obj.get("job_id"))
+        reason = from_union([JobDeclarationRefusal, from_none], obj.get("reason"))
+        return JobDeclarationOutcome(status, job_id, reason)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["status"] = to_enum(Status, self.status)
+        if self.job_id is not None:
+            result["job_id"] = from_union([lambda x: str(x), from_none], self.job_id)
+        if self.reason is not None:
+            result["reason"] = from_union([lambda x: to_enum(JobDeclarationRefusal, x), from_none], self.reason)
+        return result
+
+
+@dataclass
+class JobDeclarationResult:
+    """What Tron did with one job declaration of an `announce`."""
+
+    name: str
+    """The declaration's `name`, as sent."""
+
+    outcome: JobDeclarationOutcome
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'JobDeclarationResult':
+        assert isinstance(obj, dict)
+        name = from_str(obj.get("name"))
+        outcome = JobDeclarationOutcome.from_dict(obj.get("outcome"))
+        return JobDeclarationResult(name, outcome)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["name"] = from_str(self.name)
+        result["outcome"] = to_class(JobDeclarationOutcome, self.outcome)
+        return result
+
+
 class AnnouncedFrameType(Enum):
     ANNOUNCED = "announced"
 
@@ -433,16 +798,23 @@ class AnnouncedFrame:
     """Confirms that this connection's `announce` was retained."""
 
     type: AnnouncedFrameType
+    jobs: Optional[List[JobDeclarationResult]] = None
+    """One result per job declaration, in the order they were declared.
+    Omitted when the announcement declared no jobs.
+    """
 
     @staticmethod
     def from_dict(obj: Any) -> 'AnnouncedFrame':
         assert isinstance(obj, dict)
         type = AnnouncedFrameType(obj.get("type"))
-        return AnnouncedFrame(type)
+        jobs = from_union([lambda x: from_list(JobDeclarationResult.from_dict, x), from_none], obj.get("jobs"))
+        return AnnouncedFrame(type, jobs)
 
     def to_dict(self) -> dict:
         result: dict = {}
         result["type"] = to_enum(AnnouncedFrameType, self.type)
+        if self.jobs is not None:
+            result["jobs"] = from_union([lambda x: from_list(lambda x: to_class(JobDeclarationResult, x), x), from_none], self.jobs)
         return result
 
 
@@ -656,6 +1028,55 @@ class HandlerInvokedEvent:
         return result
 
 
+@dataclass
+class JobDeliveryMode:
+    """Typed runner delivery contract.  It replaces the legacy fan-out pair so
+    clients cannot combine a dispatch policy with an incompatible threshold.
+    """
+    mode: Mode
+    minimum_success_count: Optional[int] = None
+    count: Optional[int] = None
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'JobDeliveryMode':
+        assert isinstance(obj, dict)
+        mode = Mode(obj.get("mode"))
+        minimum_success_count = from_union([from_int, from_none], obj.get("minimum_success_count"))
+        count = from_union([from_int, from_none], obj.get("count"))
+        return JobDeliveryMode(mode, minimum_success_count, count)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["mode"] = to_enum(Mode, self.mode)
+        if self.minimum_success_count is not None:
+            result["minimum_success_count"] = from_union([from_int, from_none], self.minimum_success_count)
+        if self.count is not None:
+            result["count"] = from_union([from_int, from_none], self.count)
+        return result
+
+
+@dataclass
+class JobMissedRun:
+    """What to do when a runner is unavailable at a scheduled time."""
+
+    policy: Policy
+    limit: Optional[int] = None
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'JobMissedRun':
+        assert isinstance(obj, dict)
+        policy = Policy(obj.get("policy"))
+        limit = from_union([from_int, from_none], obj.get("limit"))
+        return JobMissedRun(policy, limit)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["policy"] = to_enum(Policy, self.policy)
+        if self.limit is not None:
+            result["limit"] = from_union([from_int, from_none], self.limit)
+        return result
+
+
 class ListPendingCommandType(Enum):
     LIST_PENDING = "list_pending"
 
@@ -713,7 +1134,8 @@ class ProtocolViolation(Enum):
     already_authenticated: `authenticate` was sent again on an authenticated connection.
     invalid_announcement: The announcement broke a constraint: zero capacity; no, too many,
     duplicate, blank or oversized handler keys; a blank or oversized display name or runner
-    version; or a blank, oversized or non-semver SDK version.
+    version; or a blank, oversized or non-semver SDK version; or more than 128 job
+    declarations.
     already_announced: `announce` was sent twice on one connection. Reconnect to replace the
     announcement.
     """
@@ -1502,12 +1924,84 @@ def handler_script_to_dict(x: HandlerScript) -> Any:
     return to_class(HandlerScript, x)
 
 
+def job_declaration_from_dict(s: Any) -> JobDeclaration:
+    return JobDeclaration.from_dict(s)
+
+
+def job_declaration_to_dict(x: JobDeclaration) -> Any:
+    return to_class(JobDeclaration, x)
+
+
+def job_declaration_notifications_from_dict(s: Any) -> JobDeclarationNotifications:
+    return JobDeclarationNotifications.from_dict(s)
+
+
+def job_declaration_notifications_to_dict(x: JobDeclarationNotifications) -> Any:
+    return to_class(JobDeclarationNotifications, x)
+
+
+def job_declaration_outcome_from_dict(s: Any) -> JobDeclarationOutcome:
+    return JobDeclarationOutcome.from_dict(s)
+
+
+def job_declaration_outcome_to_dict(x: JobDeclarationOutcome) -> Any:
+    return to_class(JobDeclarationOutcome, x)
+
+
+def job_declaration_refusal_from_dict(s: Any) -> JobDeclarationRefusal:
+    return JobDeclarationRefusal(s)
+
+
+def job_declaration_refusal_to_dict(x: JobDeclarationRefusal) -> Any:
+    return to_enum(JobDeclarationRefusal, x)
+
+
+def job_declaration_result_from_dict(s: Any) -> JobDeclarationResult:
+    return JobDeclarationResult.from_dict(s)
+
+
+def job_declaration_result_to_dict(x: JobDeclarationResult) -> Any:
+    return to_class(JobDeclarationResult, x)
+
+
+def job_delivery_mode_from_dict(s: Any) -> JobDeliveryMode:
+    return JobDeliveryMode.from_dict(s)
+
+
+def job_delivery_mode_to_dict(x: JobDeliveryMode) -> Any:
+    return to_class(JobDeliveryMode, x)
+
+
+def job_missed_run_from_dict(s: Any) -> JobMissedRun:
+    return JobMissedRun.from_dict(s)
+
+
+def job_missed_run_to_dict(x: JobMissedRun) -> Any:
+    return to_class(JobMissedRun, x)
+
+
 def list_pending_command_from_dict(s: Any) -> ListPendingCommand:
     return ListPendingCommand.from_dict(s)
 
 
 def list_pending_command_to_dict(x: ListPendingCommand) -> Any:
     return to_class(ListPendingCommand, x)
+
+
+def notification_event_from_dict(s: Any) -> NotificationEvent:
+    return NotificationEvent(s)
+
+
+def notification_event_to_dict(x: NotificationEvent) -> Any:
+    return to_enum(NotificationEvent, x)
+
+
+def overlap_policy_from_dict(s: Any) -> OverlapPolicy:
+    return OverlapPolicy(s)
+
+
+def overlap_policy_to_dict(x: OverlapPolicy) -> Any:
+    return to_enum(OverlapPolicy, x)
 
 
 def pending_event_from_dict(s: Any) -> PendingEvent:
@@ -1596,6 +2090,22 @@ def report_rejection_from_dict(s: Any) -> ReportRejection:
 
 def report_rejection_to_dict(x: ReportRejection) -> Any:
     return to_enum(ReportRejection, x)
+
+
+def retry_backoff_from_dict(s: Any) -> RetryBackoff:
+    return RetryBackoff(s)
+
+
+def retry_backoff_to_dict(x: RetryBackoff) -> Any:
+    return to_enum(RetryBackoff, x)
+
+
+def retry_policy_from_dict(s: Any) -> RetryPolicy:
+    return RetryPolicy.from_dict(s)
+
+
+def retry_policy_to_dict(x: RetryPolicy) -> Any:
+    return to_class(RetryPolicy, x)
 
 
 def run_outcome_from_dict(s: Any) -> RunOutcome:
