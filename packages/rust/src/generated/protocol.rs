@@ -238,6 +238,12 @@ pub struct RunnerAnnouncement {
     /// `[A-Za-z0-9][A-Za-z0-9_.-]*`.
     pub handler_keys: Vec<String>,
 
+    /// Jobs this runner declares in code, at most 128. Tron creates or updates
+    /// one job per declaration and answers each in `announced`. Omitted or
+    /// empty means the runner declares no jobs and every job stays as it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<Vec<JobDeclaration>>,
+
     #[serde(skip_serializing_if = "Option::is_none")]
 
     pub labels: Option<Vec<String>>,
@@ -258,6 +264,202 @@ pub struct RunnerAnnouncement {
     pub sdk_version: Option<String>,
 }
 
+/// One scheduled job a runner declares beside its handler. The job is
+/// identified by its owner, the authenticated worker key and `name`: runners
+/// using another key declare their own copy. The job requires exactly the
+/// worker key's labels, so it is not declared here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobDeclaration {
+    /// Cron expression with a seconds field, for example `0 30 5 * * *`.
+    pub cron: String,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub delivery_mode: Option<DeliveryModeClass>,
+
+    /// Seconds a runner has to accept a delivery; positive. Omitted means 30.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_timeout_seconds: Option<i64>,
+
+    pub handler_key: String,
+
+    /// Seconds after the scheduled time a result counts as late; positive.
+    /// Omitted means 60.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lateness_threshold_seconds: Option<i64>,
+
+    /// Seconds a missed start may still be dispatched, within the scheduler's
+    /// published window. Omitted means the scheduler default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miss_grace_seconds: Option<i64>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub missed_run: Option<MissedRunClass>,
+
+    /// The job's name; it must not be blank, and is unique among this
+    /// announcement's declarations.
+    pub name: String,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub notifications: Option<JobDeclarationNotifications>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub overlap_policy: Option<OverlapPolicy>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub retry_policy: Option<RetryPolicy>,
+
+    /// IANA time-zone name the cron expression is read in. Omitted means UTC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeliveryModeClass {
+    pub mode: Mode,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub minimum_success_count: Option<i64>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub count: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[serde(rename = "advanced_at_least")]
+    AdvancedAtLeast,
+
+    #[serde(rename = "advanced_at_most")]
+    AdvancedAtMost,
+
+    #[serde(rename = "every_connected")]
+    EveryConnected,
+
+    #[serde(rename = "one_runner")]
+    OneRunner,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MissedRunClass {
+    pub policy: Policy,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Policy {
+    #[serde(rename = "deferred_until_runner")]
+    DeferredUntilRunner,
+
+    Skip,
+}
+
+/// The notification part of a job declaration: what to notify on, not who.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobDeclarationNotifications {
+    /// Events to notify on; at least one.
+    pub events: Vec<NotificationEvent>,
+
+    /// While a failure, miss or late condition persists, repeat the
+    /// notification at this interval (seconds). Omitted means notify once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reminder_interval_seconds: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationEvent {
+    #[serde(rename = "every_run")]
+    EveryRun,
+
+    Failed,
+
+    Late,
+
+    Missed,
+
+    Recovered,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlapPolicy {
+    Allow,
+
+    #[serde(rename = "queue_one")]
+    QueueOne,
+
+    Skip,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RetryPolicy {
+    pub backoff: RetryBackoff,
+
+    /// Seconds to wait after the first failed attempt; the base the backoff
+    /// kind grows from.
+    pub backoff_seconds: i64,
+
+    /// Total attempts per run, the first one included. 1 means no retries.
+    pub max_attempts: i64,
+
+    /// The longest wait between two attempts, whichever backoff kind is used.
+    pub max_backoff_seconds: i64,
+
+    /// Runner jobs: retry when a pushed delivery is not accepted in time.
+    pub on_accept_timeout: bool,
+
+    /// Runner jobs: treat a runner disconnecting mid-run as a failed attempt
+    /// and retry it.
+    pub on_disconnect: bool,
+
+    /// Runner jobs: retry when the runner reports `Err`.
+    pub on_err: bool,
+
+    /// Webhook jobs: re-send an attempt whose outcome is unknown because Tron
+    /// stopped while the request was in flight. Only safe when the receiver
+    /// deduplicates on `Tron-Delivery-Id`, so it is an explicit opt-in; without
+    /// it such a run stays failed and is never re-sent.
+    pub on_interrupted: bool,
+
+    /// Webhook jobs: retry when the request could not reach the receiver or
+    /// the connection broke before a response.
+    pub on_network_error: bool,
+
+    /// Webhook jobs: retry on a 5xx, 408 or 429 answer. A `Retry-After` header
+    /// on the answer is honoured when it still fits the run's window.
+    pub on_retryable_status: bool,
+
+    /// Webhook jobs: retry when the receiver does not answer in time.
+    pub on_timeout: bool,
+
+    /// Webhook jobs: keep a bounded, redacted excerpt of each response body
+    /// on its attempt record. Off means no response body is ever stored.
+    pub record_response_excerpt: bool,
+
+    /// Webhook jobs: the most bytes of response body an excerpt keeps.
+    pub response_excerpt_max_bytes: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryBackoff {
+    Exponential,
+
+    Fixed,
+}
+
 /// A version of the runner protocol defined by Tron.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -268,6 +470,11 @@ pub enum RunnerProtocolVersion {
 /// Confirms that this connection's `announce` was retained.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnnouncedFrame {
+    /// One result per job declaration, in the order they were declared.
+    /// Omitted when the announcement declared no jobs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<Vec<JobDeclarationResult>>,
+
     #[serde(rename = "type")]
     pub announced_frame_type: AnnouncedFrameType,
 }
@@ -276,6 +483,95 @@ pub struct AnnouncedFrame {
 #[serde(rename_all = "snake_case")]
 pub enum AnnouncedFrameType {
     Announced,
+}
+
+/// What Tron did with one job declaration of an `announce`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobDeclarationResult {
+    /// The declaration's `name`, as sent.
+    pub name: String,
+
+    pub outcome: JobDeclarationOutcome,
+}
+
+/// The result of one job declaration. A refused declaration changes no job
+/// and does not affect the runner's other declarations or handlers.
+///
+/// The job was created, or changed to match the declaration.
+///
+/// The job already matched the declaration; nothing was written.
+///
+/// The declaration was refused and no job was changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobDeclarationOutcome {
+    /// The declared job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+
+    pub status: Status,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub reason: Option<JobDeclarationRefusal>,
+}
+
+/// Why a job declaration was refused.
+/// invalid_name: The declaration's `name` is blank.
+/// duplicate_name: Another declaration in the same `announce` has this `name`; every
+/// declaration with it is refused.
+/// unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
+/// `handler_keys`.
+/// invalid_cron: The `cron` expression does not parse.
+/// unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
+/// setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
+/// threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
+/// its bounds or naming a webhook-only failure, or notifications without events or with a
+/// reminder interval out of range.
+/// name_managed_elsewhere: The owner already has a job with this `name` that is managed by
+/// hand or by Terraform. A declaration never takes such a job over; rename one of them, or
+/// hand the job to code on purpose.
+/// live_job_limit_reached: Creating the job would exceed the owner's live-job limit.
+/// not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
+/// `announce`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobDeclarationRefusal {
+    #[serde(rename = "duplicate_name")]
+    DuplicateName,
+
+    #[serde(rename = "invalid_cron")]
+    InvalidCron,
+
+    #[serde(rename = "invalid_name")]
+    InvalidName,
+
+    #[serde(rename = "live_job_limit_reached")]
+    LiveJobLimitReached,
+
+    #[serde(rename = "name_managed_elsewhere")]
+    NameManagedElsewhere,
+
+    #[serde(rename = "not_stored")]
+    NotStored,
+
+    #[serde(rename = "setting_out_of_range")]
+    SettingOutOfRange,
+
+    #[serde(rename = "unknown_handler_key")]
+    UnknownHandlerKey,
+
+    #[serde(rename = "unknown_time_zone")]
+    UnknownTimeZone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Applied,
+
+    Refused,
+
+    Unchanged,
 }
 
 /// Must be the first frame on a new connection. Anything else, or no
@@ -421,6 +717,31 @@ pub enum HandlerInvokedEventType {
     HandlerInvoked,
 }
 
+/// Typed runner delivery contract.  It replaces the legacy fan-out pair so
+/// clients cannot combine a dispatch policy with an incompatible threshold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobDeliveryMode {
+    pub mode: Mode,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub minimum_success_count: Option<i64>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub count: Option<i64>,
+}
+
+/// What to do when a runner is unavailable at a scheduled time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobMissedRun {
+    pub policy: Policy,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub limit: Option<i64>,
+}
+
 /// List the accepted-but-unreported deliveries the SDK's store holds. Answered by `pending`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListPendingCommand {
@@ -476,7 +797,8 @@ pub enum ProtocolErrorFrameType {
 /// already_authenticated: `authenticate` was sent again on an authenticated connection.
 /// invalid_announcement: The announcement broke a constraint: zero capacity; no, too many,
 /// duplicate, blank or oversized handler keys; a blank or oversized display name or runner
-/// version; or a blank, oversized or non-semver SDK version.
+/// version; or a blank, oversized or non-semver SDK version; or more than 128 job
+/// declarations.
 /// already_announced: `announce` was sent twice on one connection. Reconnect to replace the
 /// announcement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

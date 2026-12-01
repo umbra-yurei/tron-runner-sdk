@@ -237,6 +237,416 @@
         ],
         "description": "Why `accept` was refused."
       },
+      "JobDeclaration": {
+        "type": "object",
+        "description": "One scheduled job a runner declares beside its handler. The job is\nidentified by its owner, the authenticated worker key and `name`: runners\nusing another key declare their own copy. The job requires exactly the\nworker key's labels, so it is not declared here.",
+        "required": [
+          "name",
+          "handler_key",
+          "cron"
+        ],
+        "properties": {
+          "cron": {
+            "type": "string",
+            "description": "Cron expression with a seconds field, for example `0 30 5 * * *`."
+          },
+          "delivery_mode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobDeliveryMode",
+                "description": "How many connected runners each run goes to. Omitted means one."
+              }
+            ]
+          },
+          "delivery_timeout_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds a runner has to accept a delivery; positive. Omitted means 30."
+          },
+          "handler_key": {
+            "$ref": "#/components/schemas/RunnerHandlerKey",
+            "description": "The handler that runs the job; one of the announcement's `handler_keys`."
+          },
+          "lateness_threshold_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds after the scheduled time a result counts as late; positive.\nOmitted means 60."
+          },
+          "miss_grace_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds a missed start may still be dispatched, within the scheduler's\npublished window. Omitted means the scheduler default."
+          },
+          "missed_run": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobMissedRun",
+                "description": "What to do when no runner is available at a scheduled time. Omitted\nmeans the occurrence is skipped."
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The job's name; it must not be blank, and is unique among this\nannouncement's declarations."
+          },
+          "notifications": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobDeclarationNotifications",
+                "description": "Which run outcomes notify. The recipients are chosen on the job's\nnotification settings and are never changed by a declaration. Omitted\nleaves the job's notification settings as they are."
+              }
+            ]
+          },
+          "overlap_policy": {
+            "$ref": "#/components/schemas/OverlapPolicy",
+            "description": "What to do when an occurrence is due while an earlier run is active."
+          },
+          "retry_policy": {
+            "$ref": "#/components/schemas/RetryPolicy",
+            "description": "Attempts, backoff and retryable failures. Omitted means no retries."
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IANA time-zone name the cron expression is read in. Omitted means UTC."
+          }
+        },
+        "additionalProperties": false
+      },
+      "JobDeclarationNotifications": {
+        "type": "object",
+        "description": "The notification part of a job declaration: what to notify on, not who.",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationEvent"
+            },
+            "description": "Events to notify on; at least one."
+          },
+          "reminder_interval_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "While a failure, miss or late condition persists, repeat the\nnotification at this interval (seconds). Omitted means notify once.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "JobDeclarationOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The job was created, or changed to match the declaration.",
+            "required": [
+              "job_id",
+              "status"
+            ],
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The declared job."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "applied"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job already matched the declaration; nothing was written.",
+            "required": [
+              "job_id",
+              "status"
+            ],
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The declared job."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "unchanged"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The declaration was refused and no job was changed.",
+            "required": [
+              "reason",
+              "status"
+            ],
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/JobDeclarationRefusal",
+                "description": "Why it was refused."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "refused"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The result of one job declaration. A refused declaration changes no job\nand does not affect the runner's other declarations or handlers."
+      },
+      "JobDeclarationRefusal": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "The declaration's `name` is blank.",
+            "enum": [
+              "invalid_name"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "Another declaration in the same `announce` has this `name`; every declaration with it is refused.",
+            "enum": [
+              "duplicate_name"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The declaration's `handler_key` is not one of the announcement's `handler_keys`.",
+            "enum": [
+              "unknown_handler_key"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The `cron` expression does not parse.",
+            "enum": [
+              "invalid_cron"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The `time_zone` is not a known IANA time-zone name.",
+            "enum": [
+              "unknown_time_zone"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "A setting is outside what a job accepts: a non-positive timeout, threshold or limit, a miss grace outside the scheduler's window, a retry policy outside its bounds or naming a webhook-only failure, or notifications without events or with a reminder interval out of range.",
+            "enum": [
+              "setting_out_of_range"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The owner already has a job with this `name` that is managed by hand or by Terraform. A declaration never takes such a job over; rename one of them, or hand the job to code on purpose.",
+            "enum": [
+              "name_managed_elsewhere"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "Creating the job would exceed the owner's live-job limit.",
+            "enum": [
+              "live_job_limit_reached"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "Tron could not store the job. Nothing changed; it is tried again on the next `announce`.",
+            "enum": [
+              "not_stored"
+            ]
+          }
+        ],
+        "description": "Why a job declaration was refused."
+      },
+      "JobDeclarationResult": {
+        "type": "object",
+        "description": "What Tron did with one job declaration of an `announce`.",
+        "required": [
+          "name",
+          "outcome"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The declaration's `name`, as sent."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/JobDeclarationOutcome",
+            "description": "The result for that declaration."
+          }
+        },
+        "additionalProperties": false
+      },
+      "JobDeliveryMode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "one_runner"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "minimum_success_count": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "every_connected"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "count",
+              "mode"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "advanced_at_most"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "count",
+              "mode"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "advanced_at_least"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Typed runner delivery contract.  It replaces the legacy fan-out pair so\nclients cannot combine a dispatch policy with an incompatible threshold."
+      },
+      "JobMissedRun": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "policy"
+            ],
+            "properties": {
+              "policy": {
+                "type": "string",
+                "enum": [
+                  "skip"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "limit",
+              "policy"
+            ],
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "policy": {
+                "type": "string",
+                "enum": [
+                  "deferred_until_runner"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What to do when a runner is unavailable at a scheduled time."
+      },
+      "NotificationEvent": {
+        "type": "string",
+        "enum": [
+          "failed",
+          "recovered",
+          "missed",
+          "late",
+          "every_run"
+        ]
+      },
+      "OverlapPolicy": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "skip",
+          "queue_one"
+        ]
+      },
       "ProtocolViolation": {
         "oneOf": [
           {
@@ -262,7 +672,7 @@
           },
           {
             "type": "string",
-            "description": "The announcement broke a constraint: zero capacity; no, too many, duplicate, blank or oversized handler keys; a blank or oversized display name or runner version; or a blank, oversized or non-semver SDK version.",
+            "description": "The announcement broke a constraint: zero capacity; no, too many, duplicate, blank or oversized handler keys; a blank or oversized display name or runner version; or a blank, oversized or non-semver SDK version; or more than 128 job declarations.",
             "enum": [
               "invalid_announcement"
             ]
@@ -302,6 +712,89 @@
           }
         ],
         "description": "Why `report` was rejected."
+      },
+      "RetryBackoff": {
+        "type": "string",
+        "enum": [
+          "fixed",
+          "exponential"
+        ]
+      },
+      "RetryPolicy": {
+        "type": "object",
+        "required": [
+          "max_attempts",
+          "backoff_seconds",
+          "backoff",
+          "max_backoff_seconds",
+          "on_err",
+          "on_accept_timeout",
+          "on_disconnect",
+          "on_network_error",
+          "on_timeout",
+          "on_retryable_status",
+          "on_interrupted",
+          "record_response_excerpt",
+          "response_excerpt_max_bytes"
+        ],
+        "properties": {
+          "backoff": {
+            "$ref": "#/components/schemas/RetryBackoff",
+            "description": "Whether the wait stays at the base or doubles per attempt."
+          },
+          "backoff_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds to wait after the first failed attempt; the base the backoff\nkind grows from."
+          },
+          "max_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Total attempts per run, the first one included. 1 means no retries."
+          },
+          "max_backoff_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The longest wait between two attempts, whichever backoff kind is used."
+          },
+          "on_accept_timeout": {
+            "type": "boolean",
+            "description": "Runner jobs: retry when a pushed delivery is not accepted in time."
+          },
+          "on_disconnect": {
+            "type": "boolean",
+            "description": "Runner jobs: treat a runner disconnecting mid-run as a failed attempt\nand retry it."
+          },
+          "on_err": {
+            "type": "boolean",
+            "description": "Runner jobs: retry when the runner reports `Err`."
+          },
+          "on_interrupted": {
+            "type": "boolean",
+            "description": "Webhook jobs: re-send an attempt whose outcome is unknown because Tron\nstopped while the request was in flight. Only safe when the receiver\ndeduplicates on `Tron-Delivery-Id`, so it is an explicit opt-in; without\nit such a run stays failed and is never re-sent."
+          },
+          "on_network_error": {
+            "type": "boolean",
+            "description": "Webhook jobs: retry when the request could not reach the receiver or\nthe connection broke before a response."
+          },
+          "on_retryable_status": {
+            "type": "boolean",
+            "description": "Webhook jobs: retry on a 5xx, 408 or 429 answer. A `Retry-After` header\non the answer is honoured when it still fits the run's window."
+          },
+          "on_timeout": {
+            "type": "boolean",
+            "description": "Webhook jobs: retry when the receiver does not answer in time."
+          },
+          "record_response_excerpt": {
+            "type": "boolean",
+            "description": "Webhook jobs: keep a bounded, redacted excerpt of each response body\non its attempt record. Off means no response body is ever stored."
+          },
+          "response_excerpt_max_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Webhook jobs: the most bytes of response body an excerpt keeps."
+          }
+        }
       },
       "RunOutcome": {
         "oneOf": [
@@ -356,6 +849,13 @@
               "$ref": "#/components/schemas/RunnerHandlerKey"
             },
             "description": "Stable handler keys the runner can execute. The set must contain 1 to\n128 unique keys, each 1–128 bytes and matching\n`[A-Za-z0-9][A-Za-z0-9_.-]*`."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobDeclaration"
+            },
+            "description": "Jobs this runner declares in code, at most 128. Tron creates or updates\none job per declaration and answers each in `announced`. Omitted or\nempty means the runner declares no jobs and every job stays as it is."
           },
           "labels": {
             "$ref": "#/components/schemas/RunnerLabelSet",
@@ -540,6 +1040,13 @@
               "type"
             ],
             "properties": {
+              "jobs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JobDeclarationResult"
+                },
+                "description": "One result per job declaration, in the order they were declared.\nOmitted when the announcement declared no jobs."
+              },
               "type": {
                 "type": "string",
                 "enum": [
