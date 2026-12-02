@@ -3,6 +3,8 @@ using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
 using Cruma.Tron.Runner.Generated;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Cruma.Tron.Runner;
 
@@ -20,6 +22,9 @@ public sealed class RunnerClient : IAsyncDisposable
     private readonly ISecretStore store;
     private readonly Uri channelUri;
     private readonly Dictionary<string, RunnerHandler> handlers = new(StringComparer.Ordinal);
+    private readonly List<Generated.JobDeclaration> declarations = new();
+    private readonly ILogger logger;
+    private bool declarationsUnsupportedReported;
     private readonly object gate = new();
     private readonly HashSet<Guid> unanswered = new();
     private readonly Dictionary<Guid, (Delivery Delivery, RunnerHandler Handler)> awaitingAcceptance = new();
@@ -36,7 +41,7 @@ public sealed class RunnerClient : IAsyncDisposable
     private TimeSpan reconnectDelay;
     private readonly IReadOnlyList<string>? labels;
 
-    /// <summary>Creates a runner; register handlers with <see cref="Handle"/>, then call <see cref="ConnectAsync"/>.</summary>
+    /// <summary>Creates a runner; register handlers with <c>Handle</c>, then call <see cref="ConnectAsync"/>.</summary>
     public RunnerClient(RunnerClientOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -52,6 +57,7 @@ public sealed class RunnerClient : IAsyncDisposable
         channelUri = ChannelUriFor(options.TronUrl);
         reconnectDelay = options.ReconnectInitialDelay;
         labels = options.Labels?.ToArray();
+        logger = options.Logger ?? NullLogger.Instance;
     }
 
     /// <summary>The semantic version of this package, announced to Tron.</summary>
@@ -82,11 +88,36 @@ public sealed class RunnerClient : IAsyncDisposable
     /// </summary>
     public event Action<Exception>? Faulted;
 
+    /// <summary>
+    /// Tron answered one of this runner's job declarations, on the first connection and on every reconnect:
+    /// <c>Applied</c>, <c>Unchanged</c>, <c>Refused</c> with a typed reason, or <c>Conflict</c>. A refused declaration
+    /// changes no job and never stops the runner or its other handlers.
+    /// </summary>
+    public event Action<JobDeclarationResult>? JobDeclared;
+
     /// <summary>Registers an async handler for a job's handler key; the registered keys are what is announced.</summary>
-    public RunnerClient Handle(string handlerKey, RunnerHandler handler)
+    public RunnerClient Handle(string handlerKey, RunnerHandler handler) => Register(handlerKey, handler, null);
+
+    /// <summary>
+    /// Registers an async handler and declares the scheduled job that runs it. The declarations are announced on every
+    /// connection and Tron creates or updates each as a job managed by code; its answer is logged through
+    /// <see cref="RunnerClientOptions.Logger"/> and raised as <see cref="JobDeclared"/>. Against a Tron that does not
+    /// take declarations the runner announces its handlers without them and logs
+    /// <see cref="JobDeclaration.NotSupportedMessage"/> once. A runner declares at most
+    /// <see cref="JobDeclaration.MaxPerRunner"/> jobs.
+    /// </summary>
+    public RunnerClient Handle(string handlerKey, RunnerHandler handler, JobDeclaration declaration)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        return Register(handlerKey, handler, declaration);
+    }
+
+    private RunnerClient Register(string handlerKey, RunnerHandler handler, JobDeclaration? declaration)
     {
         ArgumentException.ThrowIfNullOrEmpty(handlerKey);
         ArgumentNullException.ThrowIfNull(handler);
+        // Converted now, so the announcement is fixed at registration and a bad value fails here, not on connect.
+        var wire = declaration?.ToWire(handlerKey);
         lock (gate)
         {
             if (started)
@@ -94,9 +125,19 @@ public sealed class RunnerClient : IAsyncDisposable
                 throw new InvalidOperationException("handlers must be registered before ConnectAsync");
             }
 
+            if (wire is not null && declarations.Count >= JobDeclaration.MaxPerRunner)
+            {
+                throw new InvalidOperationException($"Tron takes at most {JobDeclaration.MaxPerRunner} job declarations per runner");
+            }
+
             if (!handlers.TryAdd(handlerKey, handler))
             {
                 throw new ArgumentException($"a handler for '{handlerKey}' is already registered", nameof(handlerKey));
+            }
+
+            if (wire is not null)
+            {
+                declarations.Add(wire);
             }
         }
 
@@ -404,9 +445,11 @@ public sealed class RunnerClient : IAsyncDisposable
         {
             case ServerFrameKindEnum.Authenticated:
                 session.Id = AuthenticatedFrame.FromJson(text).SessionId;
-                await session.SendAsync(AnnouncementFrame(), token).ConfigureAwait(false);
+                await session.SendAsync(AnnouncementFrame(withJobs: true), token).ConfigureAwait(false);
                 break;
             case ServerFrameKindEnum.Announced:
+                OnDeclarationResults(session, AnnouncedFrame.FromJson(text).Jobs);
+                session.Announced = true;
                 connectedOnce = true;
                 reconnectDelay = options.ReconnectInitialDelay;
                 Publish(session);
@@ -416,7 +459,17 @@ public sealed class RunnerClient : IAsyncDisposable
             case ServerFrameKindEnum.AuthenticationFailed:
                 throw new ConnectFailedException(ConnectFailureEnum.AuthenticationFailed);
             case ServerFrameKindEnum.ProtocolError:
-                var violation = new ProtocolViolationException(ProtocolErrorFrame.FromJson(text).Reason);
+                var reason = ProtocolErrorFrame.FromJson(text).Reason;
+                // A Tron without declaration support cannot decode an announcement carrying `jobs` and answers it as a
+                // malformed message, leaving the connection unannounced: announce again on it, without the jobs.
+                if (!session.Announced && !session.WithoutJobs && declarations.Count > 0 && reason == ProtocolViolationEnum.MalformedMessage)
+                {
+                    session.WithoutJobs = true;
+                    await session.SendAsync(AnnouncementFrame(withJobs: false), token).ConfigureAwait(false);
+                    break;
+                }
+
+                var violation = new ProtocolViolationException(reason);
                 if (!connectedOnce)
                 {
                     throw new ConnectFailedException(ConnectFailureEnum.AnnouncementRejected, violation);
@@ -451,7 +504,33 @@ public sealed class RunnerClient : IAsyncDisposable
         }
     }
 
-    private string AnnouncementFrame() =>
+    private void OnDeclarationResults(Session session, List<JobDeclarationResult>? results)
+    {
+        if (declarations.Count == 0)
+        {
+            return;
+        }
+
+        if (session.WithoutJobs || results is null)
+        {
+            // A Tron that reads the announcement but does not answer its jobs did not take them either.
+            if (!declarationsUnsupportedReported)
+            {
+                declarationsUnsupportedReported = true;
+                logger.LogWarning(JobDeclaration.NotSupportedMessage);
+            }
+
+            return;
+        }
+
+        foreach (var result in results)
+        {
+            JobDeclaration.Log(logger, result);
+            Raise(JobDeclared, result);
+        }
+    }
+
+    private string AnnouncementFrame(bool withJobs) =>
         new AnnounceFrame
         {
             Type = AnnounceFrameType.Announce,
@@ -460,6 +539,7 @@ public sealed class RunnerClient : IAsyncDisposable
                 ConcurrencyCapacity = options.ConcurrencyCapacity,
                 DisplayName = options.DisplayName,
                 HandlerKeys = handlers.Keys.Order(StringComparer.Ordinal).ToList(),
+                Jobs = withJobs && declarations.Count > 0 ? declarations.ToList() : null,
                 Labels = labels?.ToList(),
                 ProtocolVersion = SupportedProtocolVersion,
                 RunnerVersion = options.RunnerVersion,
@@ -748,6 +828,11 @@ public sealed class RunnerClient : IAsyncDisposable
         public ClientWebSocket Socket { get; }
 
         public Guid Id { get; set; }
+
+        public bool Announced { get; set; }
+
+        // Set once the announcement was sent again without jobs to a Tron that cannot read them.
+        public bool WithoutJobs { get; set; }
 
         public Task Lost => lost.Task;
 

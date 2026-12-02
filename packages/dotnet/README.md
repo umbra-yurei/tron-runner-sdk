@@ -48,3 +48,52 @@ await runner.StopAsync(); // finish in-flight work, report it, then close
 Routing: register one handler per key with `Handle(key, handler)`; each `work` frame names the handler it was
 dispatched for (`HandlerKey`) and the SDK runs that handler. A delivery whose key has no registered handler is not
 accepted and raises `UnknownHandlerException` (with `DeliveryId` and `HandlerKey`) through `Faulted`.
+
+## Declaring a job beside its handler
+
+Pass a `JobDeclaration` as the third argument of `Handle` to also declare the scheduled job that runs the handler. The
+runner sends the declarations in its announcement on every connection, and Tron creates the job (or brings it back in
+line with the declaration) as a job managed by code: its declared fields are locked in Tron's UI.
+
+<!-- declaration-example:start -->
+```csharp
+runner.Handle(
+    "cleanup-search-logs",
+    (delivery, cancellationToken) => Task.FromResult(Outcome.Ok("cleaned")),
+    new JobDeclaration
+    {
+        Cron = "0 30 5 * * *", // cron with a seconds field
+        TimeZone = "Europe/Stockholm",
+        Overlap = Overlap.Skip,
+        Retries = new Retries { MaxAttempts = 3, Backoff = Backoff.Exponential, BackoffSeconds = 30, MaxBackoffSeconds = 600, OnErr = true },
+        MissedRun = MissedRun.DeferUntilRunner(limit: 1),
+        DeliveryMode = DeliveryMode.OneRunner,
+        LatenessThresholdSeconds = 600,
+        Notify = new Notifications { Events = [NotifyOn.Failed, NotifyOn.Missed] },
+    });
+
+// A handler without a declaration, exactly as before.
+runner.Handle("ad-hoc", (delivery, cancellationToken) => Task.FromResult(Outcome.Ok("ran")));
+```
+<!-- declaration-example:end -->
+
+The job is named after its handler key unless `Name` is set; names are unique among one runner's declarations. Every
+setting left out takes Tron's default for a declared job: UTC, overlapping runs allowed, no retries, one runner per run,
+a missed run skipped, and the notification settings the job already has. Who is notified is set on the job in Tron,
+never in the declaration. The other choices are `MissedRun.Skip`, and `DeliveryMode.EveryConnected(minimumSuccessCount)`,
+`DeliveryMode.AtMost(count)` and `DeliveryMode.AtLeast(count)`. A runner may declare at most `JobDeclaration.MaxPerRunner`
+(128) jobs; one more throws `InvalidOperationException` from `Handle`.
+
+Tron answers each declaration separately on every connection, with a generated `JobDeclarationResult`: `Applied`,
+`Unchanged`, `Refused` with a typed `JobDeclarationRefusalEnum` reason (an invalid cron or time zone, a setting out of
+range, a name declared twice, …), or `Conflict` when another live runner of the same worker key declares the job
+differently. Each answer is logged through the `ILogger` in `RunnerClientOptions.Logger` (a refusal or conflict at
+`Warning` with its reason) and raised as the `JobDeclared` event. A refused declaration changes no job and never stops
+the runner: its handler and every other handler and declaration keep working.
+
+Against a Tron that does not take declarations, the runner announces its handlers without them, logs
+`declarations not supported by this server` once at `Warning`, and serves every handler as usual.
+
+`JobDeclarationResult` lives in `Cruma.Tron.Runner.Generated`, which also has a wire-level `JobDeclaration`; a file
+that imports both namespaces names the SDK's one with an alias
+(`using JobDeclaration = Cruma.Tron.Runner.JobDeclaration;`).
