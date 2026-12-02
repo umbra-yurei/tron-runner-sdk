@@ -1,0 +1,8 @@
+use serde_json::{json, Value};
+
+fn kind_of(text: &str) -> String {
+    let frame: serde_json::Value = serde_json::from_str(text).unwrap();
+    let expected = json!({"type": "announced"});
+    assert_eq!(frame, expected);
+    frame["type"].as_str().unwrap().to_owned()
+}

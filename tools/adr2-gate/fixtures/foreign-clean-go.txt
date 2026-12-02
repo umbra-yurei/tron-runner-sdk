@@ -1,0 +1,11 @@
+// A comment may name map[string]any and `{"type":"x"}` without being a finding.
+func Connect(url string) error {
+	if !strings.HasPrefix(url, "wss://") {
+		return fmt.Errorf("a WebSocket URL must be ws or wss, not %q: %v", url, interface{ Error() string }(nil))
+	}
+	r := '"'
+	logs := `level=INFO msg="tron-runner: declared job applied" job=applied`
+	frame, err := generated.UnmarshalServerFrameTag(data)
+	_ = strings.ReplaceAll(name, "-", "_")
+	return nil
+}

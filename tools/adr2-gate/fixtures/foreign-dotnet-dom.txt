@@ -1,0 +1,6 @@
+public static string KindOf(string text)
+{
+    using var document = JsonDocument.Parse(text);
+    var node = JsonNode.Parse(text)!;
+    return document.RootElement.GetProperty("type").GetString()!;
+}

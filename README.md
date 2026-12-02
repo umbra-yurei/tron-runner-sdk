@@ -44,6 +44,15 @@ violation. Genuinely opaque passthrough and schema-generation inputs may carry a
 reason (see `tools/adr2-gate/gate.ts`); the number of exceptions is capped in `tools/check-adr2.ts`, so adding one is a
 visible change. Only the generator's exact output (the paths `tools/render.ts` emits) is exempt; any other script, even one inside a `generated/` directory, is scanned, and a generated tag probe's undeclared fields cannot be read. The gate's own tests are in `tools/adr2-gate/`.
 
+The same command scans every Go, Python, C# and Rust file, tests and tooling included (`tools/adr2-gate/foreign.ts`):
+Go `map[string]any` / `interface{}`, Python `json.loads` into a dict (handing it straight to a generated `*from_dict`
+is the typed path), C# `JsonDocument` / `JsonNode` / `JsonElement`, Rust `serde_json::Value` / `json!`, and, in Go, C#
+and Rust, a hand-written JSON literal (an object, array or `"key": value` member, however it is quoted) or a string
+replacement inside serialized JSON. The code is lexed first, so comments never count and every quoting style does.
+Findings that already existed are counted per language in `EXPECTED_DEBT` in `tools/check-adr2.ts`: a new one fails
+the gate, and removing one fails it until the count is lowered in the same diff. The `adr2-opaque` marker works there
+too, on the line it ends or the next line of code, and counts toward the same exception cap.
+
 ## Updating the protocol
 
 1. `npm run sync:protocol` pulls Tron's current documents into `protocol/`.

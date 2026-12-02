@@ -1,0 +1,8 @@
+#[test]
+fn reports_status() {
+    let text = sent.last().unwrap();
+    assert!(text.contains(r#""status":"applied""#));
+    let frame = "{\"type\":\"announced\"}";
+    let patched = text.replace("\"unchanged\"", "\"conflict\"");
+    let resent = serde_json::to_string(&frame).unwrap().replace("unchanged", "conflict");
+}

@@ -2,10 +2,11 @@
 // in-memory set of sources (the gate's own tests). Types are resolved with the repository's own
 // compiler options so a value is judged by what the compiler thinks it is.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 import { analyse, type Scan } from "./gate.ts";
+import { languageOf, scanForeign, type ForeignScan } from "./foreign.ts";
 
 const SCRIPT_EXTENSIONS = /\.(ts|mts|cts|tsx|js|mjs|cjs)$/;
 /**
@@ -15,11 +16,15 @@ const SCRIPT_EXTENSIONS = /\.(ts|mts|cts|tsx|js|mjs|cjs)$/;
  * is trusted (see `analyse`).
  */
 export function discoverScripts(root: string): string[] {
+  return discoverFiles(root).filter((path) => SCRIPT_EXTENSIONS.test(path));
+}
+
+function discoverFiles(root: string): string[] {
   const listed = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (listed.status !== 0) throw new Error(`git ls-files failed in ${root}: ${listed.stderr}`);
   return listed.stdout
     .split("\0")
-    .filter((path) => SCRIPT_EXTENSIONS.test(path))
+    .filter((path) => path !== "")
     .map((path) => resolve(root, path))
     .filter((path) => existsSync(path))
     .sort();
@@ -65,4 +70,16 @@ export function scanSources(root: string, sources: ReadonlyMap<string, string>, 
   const asName = (path: string) => relative(root, path).split(sep).join("/");
   if (!existsSync(root)) throw new Error(`${root} does not exist`);
   return analyse(program, new Set(names), asName, emitted);
+}
+
+/**
+ * Scans every Go, Python, C# and Rust file git would commit, tests and tooling included, except the
+ * generator's exact output (`emitted`, kept identical to it by `check:generated`).
+ */
+export function scanForeignRepository(root: string, emitted: ReadonlySet<string>): ForeignScan {
+  const asRepoPath = (path: string) => relative(root, path).split(sep).join("/");
+  const files = discoverFiles(root)
+    .map((path) => [asRepoPath(path), path] as const)
+    .filter(([name]) => languageOf(name) !== undefined && !emitted.has(name));
+  return scanForeign(files.map(([name, path]) => [name, readFileSync(path, "utf8")]));
 }

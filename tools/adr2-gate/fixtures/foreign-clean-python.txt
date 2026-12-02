@@ -1,0 +1,12 @@
+"""Frames are decoded with json.loads only through the generated `*_from_dict` functions."""
+import json
+
+
+def decode(text: str) -> protocol.ServerFrameTag:
+    # json.loads(text) in a comment is not code
+    os.replace(temporary, path)
+    return protocol.ServerFrameTag.from_dict(json.loads(text))
+
+
+def encode(frame: protocol.AcceptFrame) -> str:
+    return json.dumps(frame.to_dict())

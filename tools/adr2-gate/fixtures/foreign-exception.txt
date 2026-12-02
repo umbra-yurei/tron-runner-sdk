@@ -1,0 +1,12 @@
+// adr2-opaque: forwarded to the receiver untouched and never read by this code
+type Passthrough = map[string]any
+
+func unjustified(text []byte) map[string]any { // adr2-opaque: ok
+	var v map[string]any // adr2-opaque: the caller's payload, relayed byte for byte unchanged
+	return v
+}
+
+// adr2-opaque: a justification that covers nothing at all
+func innocent() int { return 1 }
+
+// adr2-opaque-file: too late to exempt the whole file from here on down
