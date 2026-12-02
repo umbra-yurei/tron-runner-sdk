@@ -19,6 +19,7 @@ from .generated.protocol import (
     AuthenticateFrame,
     AuthenticateFrameType,
     AuthenticationFailedFrame,
+    JobDeclaration,
     ProtocolErrorFrame,
     ReportFrame,
     ReportFrameType,
@@ -93,12 +94,14 @@ def announce_frame(
     display_name: str | None,
     runner_version: str | None,
     labels: list[str] | None,
+    jobs: list[JobDeclaration] | None,
     sdk_version: str,
 ) -> str:
     announcement = RunnerAnnouncement(
         concurrency_capacity=concurrency_capacity,
         handler_keys=handler_keys,
         display_name=display_name,
+        jobs=jobs,
         labels=labels,
         protocol_version=RunnerProtocolVersion(PROTOCOL_VERSION),
         runner_version=runner_version,

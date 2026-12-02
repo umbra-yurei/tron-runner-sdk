@@ -13,6 +13,20 @@ Protocol messages are generated from Tron's published AsyncAPI document (`tron_r
 """
 
 from ._version import __version__
+from .declaration import (
+    MAX_JOB_DECLARATIONS,
+    AtLeast,
+    AtMost,
+    DeferMissedUntilRunner,
+    DeliveryMode,
+    EveryConnected,
+    JobDeclaration,
+    MissedRun,
+    Notifications,
+    OneRunner,
+    Retries,
+    SkipMissed,
+)
 from .errors import (
     AcceptRefusedError,
     AnnouncementRejectedError,
@@ -29,38 +43,56 @@ from .errors import (
     UnreachableError,
     UnknownHandlerError,
 )
+from .generated.protocol import JobDeclarationRefusal, JobDeclarationResult, NotificationEvent, OverlapPolicy, RetryBackoff
 from .generated.protocol_version import PROTOCOL_DOCUMENT_VERSION, PROTOCOL_VERSION, RUNNER_CHANNEL_ADDRESS
 from .outcomes import Delivery, Err, Handler, Ok, Outcome, RecordedReport
 from .runner import Runner, runner_url
 from .secret_store import FileSecretStore, SecretStore
 
 __all__ = [
+    "MAX_JOB_DECLARATIONS",
     "PROTOCOL_DOCUMENT_VERSION",
     "PROTOCOL_VERSION",
     "RUNNER_CHANNEL_ADDRESS",
     "AcceptRefusedError",
     "AnnouncementRejectedError",
+    "AtLeast",
+    "AtMost",
     "AuthenticationFailedError",
     "ConnectError",
+    "DeferMissedUntilRunner",
     "Delivery",
     "DeliveryLostError",
+    "DeliveryMode",
     "Err",
+    "EveryConnected",
     "FileSecretStore",
     "Handler",
+    "JobDeclaration",
+    "JobDeclarationRefusal",
+    "JobDeclarationResult",
     "MalformedFrameError",
+    "MissedRun",
     "MissingSecretError",
+    "NotificationEvent",
+    "Notifications",
     "Ok",
+    "OneRunner",
     "Outcome",
+    "OverlapPolicy",
     "ProtocolViolationError",
     "RecordedReport",
     "ReportRejectedError",
+    "Retries",
+    "RetryBackoff",
     "Runner",
     "RunnerCrashedError",
     "SecretStore",
     "SecretStoreError",
+    "SkipMissed",
     "TronRunnerError",
-    "UnreachableError",
     "UnknownHandlerError",
+    "UnreachableError",
     "__version__",
     "runner_url",
 ]

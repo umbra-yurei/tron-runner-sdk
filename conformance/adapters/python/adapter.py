@@ -19,16 +19,27 @@ from tron_runner import (  # noqa: E402
     PROTOCOL_VERSION,
     RUNNER_CHANNEL_ADDRESS,
     AcceptRefusedError,
+    AtLeast,
+    AtMost,
     ConnectError,
+    DeferMissedUntilRunner,
     Delivery,
+    DeliveryMode,
     Err,
+    EveryConnected,
     FileSecretStore,
     Handler,
+    JobDeclaration,
+    MissedRun,
+    Notifications,
     Ok,
+    OneRunner,
     Outcome,
     RecordedReport,
     ReportRejectedError,
+    Retries,
     Runner,
+    SkipMissed,
     TronRunnerError,
     UnknownHandlerError,
     __version__,
@@ -127,6 +138,52 @@ def on_report_recorded(recorded: RecordedReport) -> None:
     )
 
 
+def missed_run(wire: protocol.MissedRunClass) -> MissedRun:
+    if wire.policy == protocol.Policy.SKIP:
+        return SkipMissed()
+    return DeferMissedUntilRunner(limit=wire.limit or 0)
+
+
+def delivery_mode(wire: protocol.DeliveryModeClass) -> DeliveryMode:
+    if wire.mode == protocol.Mode.ONE_RUNNER:
+        return OneRunner()
+    if wire.mode == protocol.Mode.EVERY_CONNECTED:
+        return EveryConnected(minimum_success_count=wire.minimum_success_count)
+    if wire.mode == protocol.Mode.ADVANCED_AT_MOST:
+        return AtMost(count=wire.count or 0)
+    return AtLeast(count=wire.count or 0)
+
+
+def declaration(wire: protocol.JobDeclaration) -> JobDeclaration:
+    """The harness's wire declaration, rebuilt through the SDK's public `JobDeclaration`."""
+    retry = wire.retry_policy
+    return JobDeclaration(
+        name=wire.name,
+        cron=wire.cron,
+        time_zone=wire.time_zone,
+        overlap_policy=wire.overlap_policy,
+        retries=None
+        if retry is None
+        else Retries(
+            max_attempts=retry.max_attempts,
+            backoff=retry.backoff,
+            backoff_seconds=retry.backoff_seconds,
+            max_backoff_seconds=retry.max_backoff_seconds,
+            on_err=retry.on_err,
+            on_accept_timeout=retry.on_accept_timeout,
+            on_disconnect=retry.on_disconnect,
+        ),
+        missed_run=None if wire.missed_run is None else missed_run(wire.missed_run),
+        delivery_mode=None if wire.delivery_mode is None else delivery_mode(wire.delivery_mode),
+        delivery_timeout_seconds=wire.delivery_timeout_seconds,
+        lateness_threshold_seconds=wire.lateness_threshold_seconds,
+        miss_grace_seconds=wire.miss_grace_seconds,
+        notifications=None
+        if wire.notifications is None
+        else Notifications(wire.notifications.events, wire.notifications.reminder_interval_seconds),
+    )
+
+
 def scripted(script: protocol.HandlerScript) -> Handler:
     async def handle(delivery: Delivery) -> Outcome:
         emit(
@@ -191,7 +248,8 @@ async def main() -> None:
                     on_error=on_error,
                 )
                 for script in command.handlers:
-                    runner.register(script.handler_key, scripted(script))
+                    job = None if script.declaration is None else declaration(script.declaration)
+                    runner.register(script.handler_key, scripted(script), job=job)
                 try:
                     await runner.start()
                 except ConnectError as error:

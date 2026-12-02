@@ -70,6 +70,66 @@ the runner runs the handler registered under that key. A delivery for a key with
 accepted and is passed to `on_error` as `UnknownHandlerError` (with `delivery_id` and `handler_key`).
 Multi-handler routing needs a Tron whose `work` frame carries `handler_key`.
 
+### Declaring a job beside its handler
+
+Pass `job=JobDeclaration(...)` when registering a handler (`register` or the `@runner.handler` decorator) to also
+declare the scheduled job that runs it. The runner sends the declarations in its announcement on every connection, and
+Tron creates the job (or brings it back in line with the declaration) as a job managed by code: its declared fields are
+locked in Tron's UI.
+
+<!-- declaration-example:start -->
+```python
+import os
+
+from tron_runner import (
+    DeferMissedUntilRunner, Delivery, FileSecretStore, JobDeclaration, NotificationEvent, Notifications, Ok, OneRunner,
+    Outcome, OverlapPolicy, Retries, RetryBackoff, Runner,
+)
+
+runner = Runner(
+    os.environ["TRON_URL"],
+    os.environ["TRON_WORKER_KEY"],
+    secret_store=FileSecretStore(os.environ["TRON_SECRET_DIR"]),
+)
+
+nightly = JobDeclaration(
+    "nightly-report",
+    "0 30 5 * * *",  # cron with a seconds field
+    time_zone="Europe/Stockholm",
+    overlap_policy=OverlapPolicy.SKIP,
+    retries=Retries(3, RetryBackoff.EXPONENTIAL, backoff_seconds=30, max_backoff_seconds=600, on_err=True),
+    missed_run=DeferMissedUntilRunner(limit=1),
+    delivery_mode=OneRunner(),
+    delivery_timeout_seconds=30,
+    lateness_threshold_seconds=600,
+    notifications=Notifications([NotificationEvent.FAILED, NotificationEvent.MISSED]),
+)
+
+@runner.handler("send-report", job=nightly)
+async def send_report(delivery: Delivery) -> Outcome:
+    return Ok(f"sent the report for {delivery.job_name}")
+
+@runner.handler("ad-hoc")  # a handler without a declaration, exactly as before
+async def ad_hoc(delivery: Delivery) -> Outcome:
+    return Ok("ran")
+```
+<!-- declaration-example:end -->
+
+Every setting left out takes Tron's default for a declared job. Who is notified is set on the job in Tron, never in the
+declaration. The other choices are `SkipMissed()` for a missed run, and `EveryConnected(minimum_success_count)`,
+`AtMost(count)` and `AtLeast(count)` for the delivery mode. A runner may declare at most `MAX_JOB_DECLARATIONS` (128)
+jobs; registering one more raises `ValueError`.
+
+Tron answers each declaration separately on every connection, with a generated `JobDeclarationResult`: `applied`,
+`unchanged`, `refused` with a typed `JobDeclarationRefusal` reason (an invalid cron or time zone, a setting out of range,
+a name declared twice, …), or `conflict` when another live runner of the same worker key declares the job differently.
+Each answer is logged on the `tron_runner` logger, a refusal or conflict at `WARNING` with its reason, and passed to the
+`on_job_declared` callback. A refused declaration changes no job and never stops the runner: its handler and every other
+handler and declaration keep working.
+
+Against a Tron that does not take declarations, the runner announces its handlers without them, logs
+`declarations not supported by this server` once at `WARNING`, and serves every handler as usual.
+
 ## Protocol messages are generated
 
 `tron_runner.generated.protocol` is emitted from Tron's published AsyncAPI document by the repository's
