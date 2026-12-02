@@ -539,10 +539,6 @@ mod tests {
             ]),
         };
         let text = serde_json::to_string(&sent).unwrap();
-        assert!(
-            text.contains(r#""status":"superseded_by_a_newer_tron""#),
-            "the unknown value is on the wire as sent: {text}"
-        );
         let Ok(Frame::Announced(frame)) = decode(&text) else {
             panic!("an announced frame with values this SDK does not know must decode")
         };

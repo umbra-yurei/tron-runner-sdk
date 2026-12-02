@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cruma.Tron.Runner.Generated;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -173,25 +174,21 @@ public sealed class DeclarationTests : IAsyncLifetime
     [Fact]
     public async Task AnOutcomeOrRefusalReasonThisSdkDoesNotKnowIsRaisedAsUnknownAndTheRunnerStillConnects()
     {
-        // The generated encoder cannot write a value the SDK does not know, so a typed frame's known values are swapped on the wire.
-        var announced = new AnnouncedFrame
-        {
-            Type = AnnouncedFrameType.Announced,
-            Jobs =
+        // The generated encoder cannot write a value the SDK does not know, so a newer Tron's answer is a typed mirror of
+        // the frame whose status is any JSON value (a known one written by the generated encoder) and whose reason is open.
+        var announced = new NewerTronAnnouncedFrame(
+            AnnouncedFrameType.Announced,
             [
-                new JobDeclarationResult { Name = "nightly", Outcome = new JobDeclarationOutcome { Status = Status.Unchanged, JobId = Guid.NewGuid() } },
-                new JobDeclarationResult { Name = "hourly", Outcome = new JobDeclarationOutcome { Status = Status.Refused, Reason = JobDeclarationRefusalEnum.NotStored } },
-            ],
-        }.ToJson().Replace("\"unchanged\"", "\"superseded_by_a_newer_tron\"").Replace("\"not_stored\"", "\"refused_by_a_newer_tron\"");
-        Assert.Contains("superseded_by_a_newer_tron", announced);
-        Assert.Contains("refused_by_a_newer_tron", announced);
+                new NewerTronJobResult("nightly", new NewerTronOutcome(JsonSerializer.SerializeToElement("superseded_by_a_newer_tron"), Guid.NewGuid(), null)),
+                new NewerTronJobResult("hourly", new NewerTronOutcome(JsonSerializer.SerializeToElement(Status.Refused, Converter.Settings), null, "refused_by_a_newer_tron")),
+            ]);
         var server = Task.Run(async () =>
         {
             var ws = await AcceptAsync();
             await ReadAsync(ws);
             await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
             await ReadAsync(ws);
-            await ws.SendAsync(Encoding.UTF8.GetBytes(announced), WebSocketMessageType.Text, endOfMessage: true, default);
+            await WriteAsync(ws, announced);
             return ws;
         });
 
@@ -396,6 +393,19 @@ public sealed class DeclarationTests : IAsyncLifetime
         WebSocketMessageType.Text,
         endOfMessage: true,
         default);
+
+    private sealed record NewerTronAnnouncedFrame(
+        [property: JsonPropertyName("type")] AnnouncedFrameType Type,
+        [property: JsonPropertyName("jobs")] List<NewerTronJobResult> Jobs);
+
+    private sealed record NewerTronJobResult(
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("outcome")] NewerTronOutcome Outcome);
+
+    private sealed record NewerTronOutcome(
+        [property: JsonPropertyName("status")] JsonElement Status,
+        [property: JsonPropertyName("job_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? JobId,
+        [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);
 
     private sealed class RecordingLogger : ILogger
     {
