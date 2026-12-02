@@ -79,6 +79,65 @@ func ExampleConfig_labels() {
 	// Output: labels are announced on every connection
 }
 
+// A handler can declare the scheduled job that runs it; Tron creates the job from the runner's
+// announcement and keeps it matching the declaration. The README shows the same lines.
+func ExampleWithJob() {
+	dir, err := os.MkdirTemp("", "tron-secrets")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+	store, err := tronrunner.NewFileSecretStore(dir)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	runner, err := tronrunner.New(tronrunner.Config{
+		BaseURL:     "https://tron.example.com",
+		Token:       "worker-key-token",
+		SecretStore: store,
+		Hooks: tronrunner.Hooks{
+			// A refusal or conflict is logged as a warning; every answer, with its typed reason, also arrives here.
+			OnJobDeclared: func(result tronrunner.JobDeclared) {
+				if result.Outcome.Status == generated.Refused {
+					fmt.Printf("%s was refused: %s\n", result.Name, *result.Outcome.Reason)
+				}
+			},
+		},
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	nightly := tronrunner.JobDeclaration{
+		Name:     "nightly-report",
+		Cron:     "0 30 5 * * *", // cron with a seconds field
+		TimeZone: "Europe/Stockholm",
+		Overlap:  generated.OverlapPolicySkip,
+		Retries: &tronrunner.Retries{
+			MaxAttempts: 3, Backoff: generated.Exponential, InitialWait: 30 * time.Second, MaxWait: 10 * time.Minute, OnErr: true,
+		},
+		MissedRun:         tronrunner.DeferMissedRuns(1),
+		Delivery:          tronrunner.DeliverToOneRunner(),
+		DeliveryTimeout:   30 * time.Second,
+		LatenessThreshold: 10 * time.Minute,
+		Notifications:     &tronrunner.Notifications{Events: []generated.NotificationEvent{generated.Failed, generated.Missed}},
+	}
+	err = runner.Handle("send-report", func(ctx context.Context, d tronrunner.Delivery) tronrunner.Outcome {
+		return tronrunner.Ok("sent the report for " + d.JobName)
+	}, tronrunner.WithJob(nightly))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	// A handler without a declaration, exactly as before.
+	err = runner.Handle("ad-hoc", func(context.Context, tronrunner.Delivery) tronrunner.Outcome { return tronrunner.Ok("ran") })
+	fmt.Println(err)
+	// Output: <nil>
+}
+
 func TestDocumentedExampleRunsADeliveryAndReportsIt(t *testing.T) {
 	const deliveryID = "5b6c1c0e-2f0a-4c8e-9d54-0a7a1d6a2b01"
 	const secret = "the-secret"

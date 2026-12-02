@@ -98,6 +98,18 @@ func decodeFrame(data []byte) (frame, error) {
 	return out, nil
 }
 
+// declarationAnswer is how Tron answered the jobs an announcement declared.
+type declarationAnswer int
+
+const (
+	// declarationsNone: the runner declares no jobs.
+	declarationsNone declarationAnswer = iota
+	// declarationsAnswered: Tron answered each declared job.
+	declarationsAnswered
+	// declarationsUnsupported: Tron does not take job declarations.
+	declarationsUnsupported
+)
+
 type marshaler interface{ Marshal() ([]byte, error) }
 
 type acceptAnswer struct {
@@ -117,6 +129,10 @@ type session struct {
 	ws   *websocket.Conn
 	id   string
 	lost chan struct{}
+	// declarations is what Tron did with the declared jobs on this connection; declared holds its
+	// per-job answers when it answered them.
+	declarations declarationAnswer
+	declared     []generated.JobDeclarationResult
 
 	mu      sync.Mutex
 	accepts map[string]chan acceptAnswer

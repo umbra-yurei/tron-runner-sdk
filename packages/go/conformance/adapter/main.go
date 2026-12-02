@@ -173,11 +173,84 @@ func start(command generated.StartCommand) (*tronrunner.Runner, error) {
 		return nil, err
 	}
 	for _, script := range command.Handlers {
-		if err := runner.Handle(script.HandlerKey, scriptedHandler(script)); err != nil {
+		var options []tronrunner.HandleOption
+		if script.Declaration != nil {
+			options = append(options, tronrunner.WithJob(declaration(*script.Declaration)))
+		}
+		if err := runner.Handle(script.HandlerKey, scriptedHandler(script), options...); err != nil {
 			return nil, err
 		}
 	}
 	return runner, nil
+}
+
+func seconds(value *int64) time.Duration {
+	if value == nil {
+		return 0
+	}
+	return time.Duration(*value) * time.Second
+}
+
+func count(value *int64) int {
+	if value == nil {
+		return 0
+	}
+	return int(*value)
+}
+
+// declaration rebuilds the harness's wire declaration through the SDK's public JobDeclaration.
+func declaration(wire generated.JobDeclaration) tronrunner.JobDeclaration {
+	job := tronrunner.JobDeclaration{
+		Name:              wire.Name,
+		Cron:              wire.Cron,
+		DeliveryTimeout:   seconds(wire.DeliveryTimeoutSeconds),
+		LatenessThreshold: seconds(wire.LatenessThresholdSeconds),
+		MissGrace:         seconds(wire.MissGraceSeconds),
+	}
+	if wire.TimeZone != nil {
+		job.TimeZone = *wire.TimeZone
+	}
+	if wire.OverlapPolicy != nil {
+		job.Overlap = *wire.OverlapPolicy
+	}
+	if retry := wire.RetryPolicy; retry != nil {
+		job.Retries = &tronrunner.Retries{
+			MaxAttempts:     int(retry.MaxAttempts),
+			Backoff:         retry.Backoff,
+			InitialWait:     time.Duration(retry.BackoffSeconds) * time.Second,
+			MaxWait:         time.Duration(retry.MaxBackoffSeconds) * time.Second,
+			OnErr:           retry.OnErr,
+			OnAcceptTimeout: retry.OnAcceptTimeout,
+			OnDisconnect:    retry.OnDisconnect,
+		}
+	}
+	if missed := wire.MissedRun; missed != nil {
+		switch missed.Policy {
+		case generated.PolicySkip:
+			job.MissedRun = tronrunner.SkipMissedRuns()
+		case generated.DeferredUntilRunner:
+			job.MissedRun = tronrunner.DeferMissedRuns(count(missed.Limit))
+		}
+	}
+	if delivery := wire.DeliveryMode; delivery != nil {
+		switch delivery.Mode {
+		case generated.OneRunner:
+			job.Delivery = tronrunner.DeliverToOneRunner()
+		case generated.EveryConnected:
+			job.Delivery = tronrunner.DeliverToEveryConnected(count(delivery.MinimumSuccessCount))
+		case generated.AdvancedAtMost:
+			job.Delivery = tronrunner.DeliverToAtMost(count(delivery.Count))
+		case generated.AdvancedAtLeast:
+			job.Delivery = tronrunner.DeliverToAtLeast(count(delivery.Count))
+		}
+	}
+	if notifications := wire.Notifications; notifications != nil {
+		job.Notifications = &tronrunner.Notifications{
+			Events:           notifications.Events,
+			ReminderInterval: seconds(notifications.ReminderIntervalSeconds),
+		}
+	}
+	return job
 }
 
 func outcomeOf(outcome generated.RunOutcome) (tronrunner.Outcome, error) {

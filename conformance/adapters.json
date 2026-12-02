@@ -69,7 +69,10 @@
       "command": [
         "./.bin/conformance-adapter"
       ],
-      "cwd": "packages/go"
+      "cwd": "packages/go",
+      "capabilities": [
+        "declarations"
+      ]
     }
   ]
 }
