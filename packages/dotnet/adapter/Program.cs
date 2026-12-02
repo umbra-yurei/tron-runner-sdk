@@ -3,6 +3,7 @@
 // decoded with a tag probe first; nothing here defines a JSON shape.
 using Cruma.Tron.Runner;
 using Cruma.Tron.Runner.Generated;
+using SdkJobDeclaration = Cruma.Tron.Runner.JobDeclaration;
 
 var output = new object();
 
@@ -90,7 +91,7 @@ async Task<RunnerClient> StartAsync(StartCommand command)
     });
     foreach (var script in command.Handlers)
     {
-        runner.Handle(script.HandlerKey, async (delivery, cancellation) =>
+        RunnerHandler handler = async (delivery, cancellation) =>
         {
             Emit(new HandlerInvokedEvent
             {
@@ -103,7 +104,15 @@ async Task<RunnerClient> StartAsync(StartCommand command)
             }.ToJson());
             await Task.Delay(TimeSpan.FromMilliseconds(script.DelayMs), cancellation);
             return script.Outcome == HandlerOutcomeKindEnum.ReplyOk ? Outcome.Ok(script.Message) : Outcome.Err(script.Message);
-        });
+        };
+        if (script.Declaration is { } declaration)
+        {
+            runner.Handle(script.HandlerKey, handler, Declaration(declaration));
+        }
+        else
+        {
+            runner.Handle(script.HandlerKey, handler);
+        }
     }
 
     runner.SessionStarted += sessionId =>
@@ -153,6 +162,66 @@ async Task ReportPendingAsync(RunnerClient runner, ReportPendingCommand command)
         Fail(ex.Message);
     }
 }
+
+// The harness's wire declaration, rebuilt through the SDK's public JobDeclaration.
+static SdkJobDeclaration Declaration(Cruma.Tron.Runner.Generated.JobDeclaration wire) => new()
+{
+    Name = wire.Name,
+    Cron = wire.Cron,
+    TimeZone = wire.TimeZone,
+    Overlap = wire.OverlapPolicy switch
+    {
+        null => null,
+        OverlapPolicyEnum.Allow => Overlap.Allow,
+        OverlapPolicyEnum.Skip => Overlap.Skip,
+        OverlapPolicyEnum.QueueOne => Overlap.QueueOne,
+        var other => throw new InvalidOperationException($"unknown overlap policy {other}"),
+    },
+    Retries = wire.RetryPolicy is { } retry
+        ? new Retries
+        {
+            MaxAttempts = (int)retry.MaxAttempts,
+            Backoff = retry.Backoff == RetryBackoffEnum.Exponential ? Backoff.Exponential : Backoff.Fixed,
+            BackoffSeconds = (int)retry.BackoffSeconds,
+            MaxBackoffSeconds = (int)retry.MaxBackoffSeconds,
+            OnErr = retry.OnErr,
+            OnAcceptTimeout = retry.OnAcceptTimeout,
+            OnDisconnect = retry.OnDisconnect,
+        }
+        : null,
+    MissedRun = wire.MissedRun switch
+    {
+        null => null,
+        { Policy: Policy.Skip } => MissedRun.Skip,
+        { Limit: var limit } => MissedRun.DeferUntilRunner((int)(limit ?? 0)),
+    },
+    DeliveryMode = wire.DeliveryMode switch
+    {
+        null => null,
+        { Mode: Mode.OneRunner } => DeliveryMode.OneRunner,
+        { Mode: Mode.EveryConnected, MinimumSuccessCount: var minimum } => DeliveryMode.EveryConnected((int?)minimum),
+        { Mode: Mode.AdvancedAtMost, Count: var count } => DeliveryMode.AtMost((int)(count ?? 0)),
+        { Count: var count } => DeliveryMode.AtLeast((int)(count ?? 0)),
+    },
+    DeliveryTimeoutSeconds = (int?)wire.DeliveryTimeoutSeconds,
+    LatenessThresholdSeconds = (int?)wire.LatenessThresholdSeconds,
+    MissGraceSeconds = (int?)wire.MissGraceSeconds,
+    Notify = wire.Notifications is { } notifications
+        ? new Notifications
+        {
+            Events = notifications.Events.Select(e => e switch
+            {
+                NotificationEventElement.EveryRun => NotifyOn.EveryRun,
+                NotificationEventElement.Failed => NotifyOn.Failed,
+                NotificationEventElement.Late => NotifyOn.Late,
+                NotificationEventElement.Missed => NotifyOn.Missed,
+                NotificationEventElement.Recovered => NotifyOn.Recovered,
+                var other => throw new InvalidOperationException($"unknown notification event {other}"),
+            }).ToList(),
+            ReminderIntervalSeconds = (int?)notifications.ReminderIntervalSeconds,
+        }
+        : null,
+};
 
 // The default store, plus the two wrappers the suite asks for through the same interface.
 static ISecretStore StoreFor(SecretStoreConfig config)

@@ -33,7 +33,10 @@
         "dotnet",
         "packages/dotnet/adapter/out/Cruma.Tron.Runner.ConformanceAdapter.dll"
       ],
-      "cwd": "."
+      "cwd": ".",
+      "capabilities": [
+        "declarations"
+      ]
     },
     {
       "name": "rust",

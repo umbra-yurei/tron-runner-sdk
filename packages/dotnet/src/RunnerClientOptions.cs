@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace Cruma.Tron.Runner;
 
 /// <summary>How a <see cref="RunnerClient"/> connects and announces itself.</summary>
@@ -31,6 +33,12 @@ public sealed class RunnerClientOptions
 
     /// <summary>The directory of the default <see cref="FileSecretStore"/>; required when no <see cref="SecretStore"/> is given.</summary>
     public string? SecretDirectory { get; init; }
+
+    /// <summary>
+    /// Where the runner logs what Tron did with each job declaration (a refusal or conflict at warning, with its typed
+    /// reason) and, once, that Tron does not take declarations. <c>null</c>, the default, logs nothing.
+    /// </summary>
+    public ILogger? Logger { get; init; }
 
     /// <summary>The first wait before reconnecting; it doubles after each failed attempt.</summary>
     public TimeSpan ReconnectInitialDelay { get; init; } = TimeSpan.FromMilliseconds(100);

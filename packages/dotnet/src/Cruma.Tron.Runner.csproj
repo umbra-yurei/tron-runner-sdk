@@ -28,6 +28,9 @@
     <None Include="../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Cruma.Tron.Runner.Tests" />
   </ItemGroup>
 </Project>
