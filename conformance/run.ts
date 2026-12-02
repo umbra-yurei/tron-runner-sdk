@@ -12,9 +12,10 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AdapterSpec } from "./adapter-process.ts";
-import { Convert } from "../packages/typescript/src/generated/protocol.ts";
-import { ScenarioContext } from "./context.ts";
+import { Convert, type AdapterCapability } from "../packages/typescript/src/generated/protocol.ts";
+import { runnerUrl, ScenarioContext } from "./context.ts";
 import { scenarios, type Scenario } from "./scenarios.ts";
+import { serverCapabilities } from "./server-support.ts";
 import { attachOrStart } from "./stack.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -80,6 +81,14 @@ for (const adapter of adapters) {
 }
 
 const stack = await attachOrStart(repoRoot);
+let serverSupports: AdapterCapability[];
+try {
+  serverSupports = await serverCapabilities(stack, runnerUrl(stack.baseUrl));
+} catch (error) {
+  await stack.stop();
+  throw error;
+}
+console.log(`the Tron under test supports: ${serverSupports.length === 0 ? "no optional capabilities" : serverSupports.join(", ")}`);
 let failures = 0;
 let skipped = 0;
 
@@ -89,6 +98,16 @@ async function runCase(adapter: AdapterSpec, scenario: Scenario): Promise<void> 
   if (scenario.requires !== undefined && !(adapter.capabilities ?? []).includes(scenario.requires)) {
     skipped += 1;
     console.log(`skip ${adapter.name} / ${scenario.name} (skipped by capability: ${scenario.requires} is not declared in its registration)`);
+    return;
+  }
+  if (scenario.serverLacks !== undefined && serverSupports.includes(scenario.serverLacks)) {
+    skipped += 1;
+    console.log(`skip ${adapter.name} / ${scenario.name} (skipped by capability: the Tron under test supports ${scenario.serverLacks})`);
+    return;
+  }
+  if (scenario.requires !== undefined && scenario.serverLacks !== scenario.requires && !serverSupports.includes(scenario.requires)) {
+    skipped += 1;
+    console.log(`skip ${adapter.name} / ${scenario.name} (skipped by capability: the Tron under test does not support ${scenario.requires})`);
     return;
   }
   const context = new ScenarioContext(stack, adapter, repoRoot);

@@ -92,7 +92,12 @@ Register it in [`adapters.json`](adapters.json) (`name`, `command`, `cwd` relati
 scenario that needs an optional SDK feature names the capability it requires (`AdapterCapability` in the schema, today
 only `declarations`); it runs for adapters that declare that capability and is printed as `skip … (skipped by capability)`
 for the rest, and the closing line counts the skipped cases. The release run takes each packed adapter's capabilities
-from this file. The
+from this file. Before the first case the harness also asks the Tron under test which capabilities it speaks
+(`server-support.ts`: it announces an empty `jobs` list on a fresh worker key, and `announced` means Tron takes
+declarations) and prints the answer. A scenario that requires a capability also needs Tron to support it, unless it
+names that capability in `serverLacks`, in which case it runs only against a Tron without it: so the release run,
+pinned to the Tron production runs, proves the declaration fallback against an older Tron and the declaration
+scenarios against one that takes them. The
 reference adapter in `adapters/reference/` implements all of this on Node's WebSocket and is what keeps the harness
 itself tested.
 

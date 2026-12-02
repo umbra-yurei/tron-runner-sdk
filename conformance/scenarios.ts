@@ -13,6 +13,11 @@ export interface Scenario {
    * reported as skipped by capability for the rest.
    */
   requires?: AdapterCapability;
+  /**
+   * Runs only against a Tron that does not support this capability, and is reported as skipped by capability against one
+   * that does. Without it, a scenario that `requires` a capability also needs the Tron under test to support it.
+   */
+  serverLacks?: AdapterCapability;
   run(context: ScenarioContext): Promise<void>;
 }
 
@@ -45,6 +50,9 @@ const SERVED_JOB_NAME = "served-declaration";
 const SERVED_MESSAGE = "served ok";
 const HAND_JOB_NAME = "hand-made job for the refused handler";
 const HAND_MESSAGE = "hand job ok";
+const FALLBACK_HANDLER_KEY = "fallback-declaration-handler";
+const FALLBACK_JOB_NAME = "fallback-declaration";
+const FALLBACK_MESSAGE = "served without declarations";
 const DECLARATION_WAIT_MS = 15_000;
 
 function declaration(name: string, handlerKey: string, cron: string): JobDeclaration {
@@ -420,6 +428,24 @@ export const scenarios: Scenario[] = [
       await adapter.expect("handler_invoked", (event) => event.run_id === handRun.id);
       const handDone = await user.waitForRun(handJob, handRun.id, ["succeeded"], RUN_TIMEOUT_MS);
       checkEqual(handDone.deliveries[0]?.outcome_message, HAND_MESSAGE, "the refused declaration's handler's recorded message");
+    },
+  },
+  {
+    name: "a runner declaring jobs connects to a Tron without declaration support and still serves its handlers",
+    requires: "declarations",
+    serverLacks: "declarations",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("declares-on-old-tron"),
+        handlers: [declared(handler(FALLBACK_HANDLER_KEY, "reply_ok", FALLBACK_MESSAGE), declaration(FALLBACK_JOB_NAME, FALLBACK_HANDLER_KEY, DECLARED_CRON))],
+      });
+      const job = await user.createRunnerJob({ name: HAND_JOB_NAME, handlerKey: FALLBACK_HANDLER_KEY });
+      const run = await user.triggerRun(job);
+      await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      const done = await user.waitForRun(job, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(done.deliveries[0]?.outcome_message, FALLBACK_MESSAGE, "the declaring runner's recorded message");
+      checkEqual((await user.findJobsByName(FALLBACK_JOB_NAME)).length, 0, "jobs created from a declaration Tron cannot read");
     },
   },
 ];

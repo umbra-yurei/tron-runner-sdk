@@ -31,6 +31,14 @@ export function declared(script: HandlerScript, declaration: JobDeclaration): Ha
   return { ...script, declaration };
 }
 
+/** Tron's runner channel for the HTTP(S) base URL `baseUrl`: ws:// for http, wss:// for https. */
+export function runnerUrl(baseUrl: string): string {
+  const url = new URL(baseUrl);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = RUNNER_CHANNEL_ADDRESS;
+  return url.toString();
+}
+
 /** One scenario's resources: a fresh dev user, adapters, proxies and scratch directories, all released afterwards. */
 export class ScenarioContext {
   readonly stack: Stack;
@@ -52,10 +60,7 @@ export class ScenarioContext {
   }
 
   get runnerUrl(): string {
-    const url = new URL(this.stack.baseUrl);
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.pathname = RUNNER_CHANNEL_ADDRESS;
-    return url.toString();
+    return runnerUrl(this.stack.baseUrl);
   }
 
   /** Whether the adapter under test declares `capability` in its registration. */
