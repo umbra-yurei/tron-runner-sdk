@@ -207,5 +207,9 @@ export function logDeclarationResult(logger: RunnerLogger, result: JobDeclaratio
       );
       return;
     }
+    default:
+      // A newer Tron's outcome this SDK does not know: reported as sent, never a reason to drop the connection.
+      logger.warn(`[tron-runner] declared job ${name} answered with an outcome this SDK does not know: ${outcome.status} (job ${job})`);
+      return;
   }
 }

@@ -98,7 +98,10 @@ Tron answers each declaration separately, after every `Event::Connected`, as `Ev
 `JobDeclarationResult`: `applied`, `unchanged`, `refused` with a typed `JobDeclarationRefusal` reason (an invalid cron or
 time zone, a setting out of range, a name declared twice, …), or `conflict` when another live runner declares the same
 job differently. Each answer is also logged, a refusal or conflict at `warn` with its reason. A refused declaration
-changes no job and never stops the runner: its handler and every other handler and declaration keep working.
+changes no job and never stops the runner: its handler and every other handler and declaration keep working. A newer
+Tron may answer with a status or refusal reason this SDK does not know; it arrives as `Status::Unknown` or
+`JobDeclarationRefusal::Unknown` holding the value as sent, is logged at `warn`, and never fails the connection (match
+these enums with a wildcard arm).
 
 Against a Tron that does not take declarations, the runner announces its handlers without them, logs
 `declarations not supported by this server` once at `warn`, and emits `Event::DeclarationsUnsupported` once; every handler

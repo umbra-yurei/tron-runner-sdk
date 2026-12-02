@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cruma.Tron.Runner.Generated;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -168,6 +169,42 @@ public sealed class DeclarationTests : IAsyncLifetime
         var refusal = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);
         Assert.Equal("declared job bad refused: InvalidCron", refusal.Message);
         Assert.Contains(logger.Entries, e => e.Level == LogLevel.Information && e.Message == $"declared job good applied (job {appliedJob})");
+    }
+
+    [Fact]
+    public async Task AnOutcomeOrRefusalReasonThisSdkDoesNotKnowIsRaisedAsUnknownAndTheRunnerStillConnects()
+    {
+        // The generated encoder cannot write a value the SDK does not know, so a newer Tron's answer is a typed mirror of
+        // the frame whose status is any JSON value (a known one written by the generated encoder) and whose reason is open.
+        var announced = new NewerTronAnnouncedFrame(
+            AnnouncedFrameType.Announced,
+            [
+                new NewerTronJobResult("nightly", new NewerTronOutcome(JsonSerializer.SerializeToElement("superseded_by_a_newer_tron"), Guid.NewGuid(), null)),
+                new NewerTronJobResult("hourly", new NewerTronOutcome(JsonSerializer.SerializeToElement(Status.Refused, Converter.Settings), null, "refused_by_a_newer_tron")),
+            ]);
+        var server = Task.Run(async () =>
+        {
+            var ws = await AcceptAsync();
+            await ReadAsync(ws);
+            await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
+            await ReadAsync(ws);
+            await WriteAsync(ws, announced);
+            return ws;
+        });
+
+        await using var runner = NewRunner();
+        var results = new List<JobDeclarationResult>();
+        runner.JobDeclared += result => results.Add(result);
+        runner.Handle("nightly", Ok, new JobDeclaration { Cron = "0 30 5 * * *" });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        using var ws = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Equal(new[] { Status.Unknown, Status.Refused }, results.Select(r => r.Outcome.Status));
+        Assert.Equal(JobDeclarationRefusalEnum.Unknown, results[1].Outcome.Reason);
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.StartsWith("declared job nightly answered with an outcome this SDK does not know"));
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message == "declared job hourly refused: Unknown");
     }
 
     [Fact]
@@ -356,6 +393,19 @@ public sealed class DeclarationTests : IAsyncLifetime
         WebSocketMessageType.Text,
         endOfMessage: true,
         default);
+
+    private sealed record NewerTronAnnouncedFrame(
+        [property: JsonPropertyName("type")] AnnouncedFrameType Type,
+        [property: JsonPropertyName("jobs")] List<NewerTronJobResult> Jobs);
+
+    private sealed record NewerTronJobResult(
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("outcome")] NewerTronOutcome Outcome);
+
+    private sealed record NewerTronOutcome(
+        [property: JsonPropertyName("status")] JsonElement Status,
+        [property: JsonPropertyName("job_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? JobId,
+        [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);
 
     private sealed class RecordingLogger : ILogger
     {

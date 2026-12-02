@@ -506,3 +506,42 @@ impl Actor {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{AnnouncedFrameType, JobDeclarationOutcome, JobDeclarationRefusal, JobDeclarationResult, Status};
+
+    fn result(name: &str, status: Status, reason: Option<JobDeclarationRefusal>) -> JobDeclarationResult {
+        JobDeclarationResult {
+            name: name.into(),
+            outcome: JobDeclarationOutcome {
+                status,
+                reason,
+                job_id: None,
+                conflict: None,
+            },
+        }
+    }
+
+    #[test]
+    fn an_announced_outcome_or_refusal_reason_this_sdk_does_not_know_decodes_as_sent() {
+        let sent = AnnouncedFrame {
+            announced_frame_type: AnnouncedFrameType::Announced,
+            jobs: Some(vec![
+                result("nightly", Status::Unknown("superseded_by_a_newer_tron".into()), None),
+                result(
+                    "hourly",
+                    Status::Refused,
+                    Some(JobDeclarationRefusal::Unknown("refused_by_a_newer_tron".into())),
+                ),
+                result("weekly", Status::Applied, None),
+            ]),
+        };
+        let text = serde_json::to_string(&sent).unwrap();
+        let Ok(Frame::Announced(frame)) = decode(&text) else {
+            panic!("an announced frame with values this SDK does not know must decode")
+        };
+        assert_eq!(frame, sent);
+    }
+}

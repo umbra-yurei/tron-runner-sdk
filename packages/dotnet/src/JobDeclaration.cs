@@ -118,6 +118,10 @@ public sealed class JobDeclaration
                 }
 
                 break;
+            default:
+                // A newer Tron's outcome this SDK does not know: reported, never a reason to drop the connection.
+                logger.LogWarning("declared job {Name} answered with an outcome this SDK does not know (job {JobId})", result.Name, job);
+                break;
         }
     }
 }

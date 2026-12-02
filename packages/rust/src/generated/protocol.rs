@@ -622,6 +622,10 @@ pub enum JobDeclarationRefusal {
 
     #[serde(rename = "unknown_time_zone")]
     UnknownTimeZone,
+
+    /// A value this SDK does not know, sent by a newer Tron, kept as sent.
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -634,6 +638,10 @@ pub enum Status {
     Refused,
 
     Unchanged,
+
+    /// A value this SDK does not know, sent by a newer Tron, kept as sent.
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 /// Must be the first frame on a new connection. Anything else, or no

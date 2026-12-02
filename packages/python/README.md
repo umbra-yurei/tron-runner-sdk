@@ -125,7 +125,9 @@ Tron answers each declaration separately on every connection, with a generated `
 a name declared twice, …), or `conflict` when another live runner of the same worker key declares the job differently.
 Each answer is logged on the `tron_runner` logger, a refusal or conflict at `WARNING` with its reason, and passed to the
 `on_job_declared` callback. A refused declaration changes no job and never stops the runner: its handler and every other
-handler and declaration keep working.
+handler and declaration keep working. A newer Tron may answer with a status or refusal reason this SDK does not know; it
+arrives as a member named `UNKNOWN` outside the enum's known ones, whose `value` is the string Tron sent, is logged at
+`WARNING`, and never fails the connection.
 
 Against a Tron that does not take declarations, the runner announces its handlers without them, logs
 `declarations not supported by this server` once at `WARNING`, and serves every handler as usual.

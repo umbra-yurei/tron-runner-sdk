@@ -33,7 +33,9 @@ checks is marked **[tested]**.
      the SDK announces the declarations as the announcement's `jobs`, on the first connection and on every reconnect, and
      Tron creates or updates a code-managed job for each. Tron answers `announced` with one result per job; the SDK
      logs each result, a refusal with its typed reason. A refused job never stops the runner's other handlers or
-     declarations. A server without declaration support (it answers the announcement carrying `jobs` with
+     declarations. A result status or refusal reason the SDK does not know (Tron adds them without a new protocol
+     version) decodes as an "unknown" value, is logged as a warning and passed on, and never fails the `announced`
+     frame or the connection. A server without declaration support (it answers the announcement carrying `jobs` with
      `protocol_error` `malformed_message`, or answers `announced` with no `jobs`) makes the SDK log one line,
      "declarations not supported by this server", and announce again without `jobs` on the same connection. A runner
      with no declarations announces exactly as before. **[tested]** (only for adapters declaring the `declarations`

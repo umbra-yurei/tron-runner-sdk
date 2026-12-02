@@ -112,7 +112,9 @@ a name declared twice, …), or `conflict` when another live runner of the same 
 Each answer is written to the runner's `logger` and emitted as a `jobDeclared` event. A refusal or conflict is a
 warning with its reason; `applied` is info and `unchanged` debug. Without a `logger` only the warnings are written, to
 stderr through `console.warn`; pass `logger: console` (or your own `{ debug, info, warn }`) to see every line. A refused declaration changes no job and never stops the runner: its
-handler and every other handler and declaration keep working.
+handler and every other handler and declaration keep working. A newer Tron may answer with a status or refusal reason
+this SDK does not know; it arrives as the string Tron sent (both types admit any other string), is logged as a warning,
+and never fails the connection.
 
 Against a Tron that does not take declarations, the runner announces its handlers without them, logs
 `declarations not supported by this server` once as a warning, and serves every handler as usual.

@@ -318,6 +318,10 @@ pub(crate) fn log_result(result: &JobDeclarationResult) {
             ),
             None => log::warn!("tron runner: declared job {name:?} conflicts with another live declaration; job {job} is unchanged"),
         },
+        // A newer Tron's outcome this SDK does not know: reported as sent, never a reason to drop the connection.
+        Status::Unknown(status) => {
+            log::warn!("tron runner: declared job {name:?} answered with an outcome this SDK does not know: {status} (job {job})")
+        }
     }
 }
 

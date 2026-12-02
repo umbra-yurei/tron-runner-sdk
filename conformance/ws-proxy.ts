@@ -1,10 +1,11 @@
 // A WebSocket pass-through between an SDK and Tron. It exists to provoke two things a
 // well-behaved SDK against a healthy Tron never sees:
 // a dropped connection (reconnect), an `accept` that reaches Tron after the delivery timeout (accept_refused),
-// and a `work` frame for a handler key the runner never registered (unknown_handler).
+// a `work` frame for a handler key the runner never registered (unknown_handler), and an `announced` frame carrying
+// per-job values a newer Tron may send that the SDK does not know.
 import { createServer as createHttpsServer, type Server } from "node:https";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { Convert, type RunnerFrameKind, type ServerFrameKind, type WorkFrame } from "../packages/typescript/src/generated/protocol.ts";
+import { Convert, type AnnouncedFrame, type RunnerFrameKind, type ServerFrameKind, type WorkFrame } from "../packages/typescript/src/generated/protocol.ts";
 
 export interface ProxyOptions {
   /** Milliseconds to hold a runner-to-Tron frame of this kind before forwarding it. */
@@ -13,6 +14,8 @@ export interface ProxyOptions {
   holdServerFrame?: (kind: ServerFrameKind) => number;
   /** Replaces every `work` frame on its way to the runner, e.g. to name a handler key the runner has no handler for. */
   rewriteWork?: (frame: WorkFrame) => WorkFrame;
+  /** Replaces every `announced` frame on its way to the runner, e.g. to answer a declaration with an outcome the SDK does not know. */
+  rewriteAnnounced?: (frame: AnnouncedFrame) => AnnouncedFrame;
   /** Serve wss:// with this key and certificate instead of ws://. */
   tls?: { key: Buffer; certificate: Buffer };
 }
@@ -87,7 +90,12 @@ export class RunnerProxy {
     upstream.on("message", (data, binary) => {
       const kind = binary ? undefined : Convert.toServerFrameTag(data.toString()).type;
       const delay = kind === undefined ? 0 : (options.holdServerFrame?.(kind) ?? 0);
-      const outgoing = kind === "work" && options.rewriteWork ? Convert.workFrameToJson(options.rewriteWork(Convert.toWorkFrame(data.toString()))) : data;
+      const outgoing =
+        kind === "work" && options.rewriteWork
+          ? Convert.workFrameToJson(options.rewriteWork(Convert.toWorkFrame(data.toString())))
+          : kind === "announced" && options.rewriteAnnounced
+            ? Convert.announcedFrameToJson(options.rewriteAnnounced(Convert.toAnnouncedFrame(data.toString())))
+            : data;
       const send = () => {
         if (client.readyState === WebSocket.OPEN) client.send(outgoing, { binary });
       };
