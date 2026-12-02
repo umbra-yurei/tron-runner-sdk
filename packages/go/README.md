@@ -46,6 +46,7 @@ other SDKs.
 | Accept | sent from the read loop the moment `work` arrives; a refusal is a `*AcceptRefusedError` (generated `AcceptRefusal`) and the handler is not run |
 | Secret persistence | `SecretStore` interface; default `FileSecretStore` (one `0600` file per delivery in a directory you choose, or `DefaultSecretDirectory()`). The secret is saved before the handler runs and the report uses the stored copy |
 | Report | `Outcome` is `Ok(msg)` or `Err(msg)`; a rejection is a `*ReportRejectedError` (generated `ReportRejection`), not retried, secret kept. `Runner.ReportPending` reports an earlier accepted delivery from the store, e.g. after a restart |
+| Declared jobs | `Runner.Handle(key, handler, tronrunner.WithJob(JobDeclaration{...}))`; announced on every connection, each answer logged through `Config.Logger` and passed to `Hooks.OnJobDeclared`; see below |
 | Drain | `Runner.Stop(ctx)` |
 
 Errors reach you through `Hooks.OnError` (work the runner does on its own) or a return value, always as the typed
@@ -54,6 +55,75 @@ errors in `errors.go`; match them with `errors.As`.
 A `work` frame names the handler key it was dispatched for, and the runner calls the handler registered for that key
 with `Handle`. A delivery for a key with no registered handler is not accepted and surfaces as `*UnknownHandlerError`
 through `OnError`.
+
+## Declaring a job beside its handler
+
+Pass `tronrunner.WithJob(JobDeclaration{...})` to `Handle` to also declare the scheduled job that runs the handler. The
+runner sends the declarations in its announcement on every connection, and Tron creates the job (or brings it back in
+line with the declaration) as a job managed by code: its declared fields are locked in Tron's UI.
+
+<!-- declaration-example:start -->
+```go
+runner, err := tronrunner.New(tronrunner.Config{
+	BaseURL:     os.Getenv("TRON_URL"),
+	Token:       os.Getenv("TRON_WORKER_KEY"),
+	SecretStore: store,
+	Hooks: tronrunner.Hooks{
+		// A refusal or conflict is logged as a warning; every answer, with its typed reason, also arrives here.
+		OnJobDeclared: func(result tronrunner.JobDeclared) {
+			if result.Outcome.Status == generated.Refused {
+				log.Printf("%s was refused: %s", result.Name, *result.Outcome.Reason)
+			}
+		},
+	},
+})
+if err != nil {
+	return err
+}
+
+nightly := tronrunner.JobDeclaration{
+	Name:     "nightly-report",
+	Cron:     "0 30 5 * * *", // cron with a seconds field
+	TimeZone: "Europe/Stockholm",
+	Overlap:  generated.OverlapPolicySkip,
+	Retries: &tronrunner.Retries{
+		MaxAttempts: 3, Backoff: generated.Exponential, InitialWait: 30 * time.Second, MaxWait: 10 * time.Minute, OnErr: true,
+	},
+	MissedRun:         tronrunner.DeferMissedRuns(1),
+	Delivery:          tronrunner.DeliverToOneRunner(),
+	DeliveryTimeout:   30 * time.Second,
+	LatenessThreshold: 10 * time.Minute,
+	Notifications:     &tronrunner.Notifications{Events: []generated.NotificationEvent{generated.Failed, generated.Missed}},
+}
+err = runner.Handle("send-report", func(ctx context.Context, d tronrunner.Delivery) tronrunner.Outcome {
+	return tronrunner.Ok("sent the report for " + d.JobName)
+}, tronrunner.WithJob(nightly))
+if err != nil {
+	return err
+}
+// A handler without a declaration, exactly as before.
+runner.Handle("ad-hoc", func(context.Context, tronrunner.Delivery) tronrunner.Outcome { return tronrunner.Ok("ran") })
+```
+<!-- declaration-example:end -->
+
+The same lines compile and run as `ExampleWithJob` in `example_test.go`. Every setting left at its zero value takes
+Tron's default for a declared job. Who is notified is set on the job in Tron, never in the declaration. The other choices
+are `SkipMissedRuns()` for a missed run, and `DeliverToEveryConnected(minimumSuccessCount)` (0: all of them),
+`DeliverToAtMost(n)` and `DeliverToAtLeast(n)` for the delivery mode; the enums (`OverlapPolicy`, `RetryBackoff`,
+`NotificationEvent`) are the generated protocol types, so a typo does not compile. Durations are sent as whole seconds:
+`Handle` returns an error for a negative or fractional one. A runner declares at most `MaxJobDeclarations` (128) jobs;
+one more makes `Handle` return `ErrTooManyJobDeclarations`.
+
+Tron answers each declaration separately on every connection with a generated `JobDeclarationResult` (`JobDeclared`):
+`applied`, `unchanged`, `refused` with a typed `JobDeclarationRefusal` reason (an invalid cron or time zone, a setting
+out of range, a name declared twice, …), or `conflict` when another live runner of the same worker key declares the job
+differently. Each answer is written to `Config.Logger` (a `*slog.Logger`; nil uses `slog.Default()`) and passed to
+`Hooks.OnJobDeclared`: a refusal or conflict is a warning carrying its reason, `applied` is info and `unchanged` debug. A
+refused declaration changes no job and never stops the runner: its handler and every other handler and declaration keep
+working.
+
+Against a Tron that does not take declarations, the runner announces its handlers without them, logs
+`declarations not supported by this server` once as a warning, and serves every handler as usual.
 
 ## Layout
 

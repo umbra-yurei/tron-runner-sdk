@@ -1,6 +1,9 @@
 package tronrunner
 
-import "time"
+import (
+	"log/slog"
+	"time"
+)
 
 const (
 	defaultReconnectInitial = 100 * time.Millisecond
@@ -37,6 +40,10 @@ type Config struct {
 	Reconnect Backoff
 	// Hooks observes the runner; every field is optional.
 	Hooks Hooks
+	// Logger receives what Tron did with each job declared with WithJob: applied at info,
+	// unchanged at debug, a refusal or conflict at warn with its typed reason, and
+	// DeclarationsNotSupported once at warn. Nil uses slog.Default().
+	Logger *slog.Logger
 }
 
 // Backoff is the reconnect delay: it starts at Initial, doubles after each failed attempt and stops growing at Max.
@@ -66,6 +73,9 @@ type Hooks struct {
 	OnDeliveryAccepted func(Delivery)
 	// OnReportRecorded is called when Tron recorded a report and its stored secret was removed.
 	OnReportRecorded func(ReportRecorded)
+	// OnJobDeclared is called with Tron's answer to each job declared with WithJob, after
+	// OnConnected on every connection, in handler-key order.
+	OnJobDeclared func(JobDeclared)
 	// OnError receives the errors of work the runner does on its own: *AcceptRefusedError,
 	// *ReportRejectedError, *ProtocolError, *UnknownHandlerError, *DeliveryAbandonedError,
 	// *SecretStoreError, *UnexpectedFrameError, and a *ConnectError when a reconnect is refused

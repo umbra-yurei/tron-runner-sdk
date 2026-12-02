@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"sort"
 	"sync"
@@ -28,12 +29,17 @@ type Runner struct {
 
 	mu       sync.Mutex
 	handlers map[string]Handler
-	started  bool
-	closed   bool
-	current  *session
-	ready    chan struct{}
-	done     chan struct{}
-	fatal    error
+	// jobs are the declared jobs' wire declarations, keyed by handler key.
+	jobs   map[string]generated.JobDeclaration
+	logger *slog.Logger
+	// declarationsUnsupportedReported is set once DeclarationsNotSupported was logged.
+	declarationsUnsupportedReported bool
+	started                         bool
+	closed                          bool
+	current                         *session
+	ready                           chan struct{}
+	done                            chan struct{}
+	fatal                           error
 }
 
 // RunnerURL turns Tron's base URL (http, https, ws or wss) into the runner WebSocket URL, using
@@ -90,6 +96,10 @@ func New(cfg Config) (*Runner, error) {
 			return nil, err
 		}
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Runner{
 		url:        wsURL,
@@ -102,15 +112,30 @@ func New(cfg Config) (*Runner, error) {
 		cancelBase: cancel,
 		owed:       newTracker(),
 		handlers:   map[string]Handler{},
+		jobs:       map[string]generated.JobDeclaration{},
+		logger:     logger,
 		ready:      make(chan struct{}),
 	}, nil
 }
 
 // Handle registers the handler for a handler key; the registered keys are what Connect announces,
-// and Tron only pushes work for a job whose handler key a session announced.
-func (r *Runner) Handle(key string, handler Handler) error {
+// and Tron only pushes work for a job whose handler key a session announced. WithJob also declares
+// the scheduled job that runs the handler; without it the handler only serves jobs made elsewhere.
+func (r *Runner) Handle(key string, handler Handler, options ...HandleOption) error {
 	if key == "" || handler == nil {
 		return errors.New("tronrunner: a handler needs a key and a function")
+	}
+	var opts handleOptions
+	for _, option := range options {
+		option(&opts)
+	}
+	var job *generated.JobDeclaration
+	if opts.job != nil {
+		wire, err := opts.job.wire(key)
+		if err != nil {
+			return err
+		}
+		job = &wire
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -119,6 +144,12 @@ func (r *Runner) Handle(key string, handler Handler) error {
 	}
 	if _, exists := r.handlers[key]; exists {
 		return fmt.Errorf("tronrunner: handler key %q registered twice", key)
+	}
+	if job != nil {
+		if len(r.jobs) >= MaxJobDeclarations {
+			return ErrTooManyJobDeclarations
+		}
+		r.jobs[key] = *job
 	}
 	r.handlers[key] = handler
 	return nil
@@ -303,6 +334,7 @@ func (r *Runner) supervise(s *session, early []generated.WorkFrame) {
 		if r.hooks.OnConnected != nil {
 			r.hooks.OnConnected(Session{ID: s.id})
 		}
+		r.onDeclared(s)
 		for _, work := range early {
 			r.onWork(s, work)
 		}
@@ -384,9 +416,13 @@ func (r *Runner) handshake(ctx context.Context, ws *websocket.Conn) (*session, [
 	}
 	s.id = first.Authenticated.SessionID
 
-	if err := s.send(ctx, r.announcement()); err != nil {
+	announce := r.announcement(true)
+	declaresJobs := len(announce.Announcement.Jobs) > 0
+	if err := s.send(ctx, announce); err != nil {
 		return nil, nil, transport(err)
 	}
+	// Set once the announcement was sent again without jobs to a Tron that cannot read them.
+	withoutJobs := false
 	var early []generated.WorkFrame
 	for {
 		next, err := readFrame(ctx, ws)
@@ -395,9 +431,26 @@ func (r *Runner) handshake(ctx context.Context, ws *websocket.Conn) (*session, [
 		}
 		switch {
 		case next.Announced != nil:
+			if declaresJobs {
+				// A Tron that reads the announcement but does not answer its jobs did not take them either.
+				if withoutJobs || next.Announced.Jobs == nil {
+					s.declarations = declarationsUnsupported
+				} else {
+					s.declarations = declarationsAnswered
+					s.declared = next.Announced.Jobs
+				}
+			}
 			return s, early, nil
 		case next.Work != nil:
 			early = append(early, *next.Work)
+		case next.ProtocolError != nil && declaresJobs && !withoutJobs && next.ProtocolError.Reason == generated.MalformedMessage:
+			// A Tron without declaration support cannot decode an announcement carrying `jobs` and
+			// answers it as a malformed message, leaving the connection unannounced: announce again
+			// on it, without the jobs.
+			withoutJobs = true
+			if err := s.send(ctx, r.announcement(false)); err != nil {
+				return nil, nil, transport(err)
+			}
 		case next.ProtocolError != nil:
 			violation := next.ProtocolError.Reason
 			return nil, nil, &ConnectError{Reason: generated.AnnouncementRejected, Violation: &violation}
@@ -409,20 +462,31 @@ func (r *Runner) handshake(ctx context.Context, ws *websocket.Conn) (*session, [
 	}
 }
 
-func (r *Runner) announcement() *generated.AnnounceFrame {
+// announcement is the announce frame: the handler keys and, withJobs, the declared jobs, both in
+// handler-key order.
+func (r *Runner) announcement(withJobs bool) *generated.AnnounceFrame {
 	r.mu.Lock()
 	keys := make([]string, 0, len(r.handlers))
 	for key := range r.handlers {
 		keys = append(keys, key)
 	}
-	r.mu.Unlock()
 	sort.Strings(keys)
+	var jobs []generated.JobDeclaration
+	if withJobs {
+		for _, key := range keys {
+			if job, declared := r.jobs[key]; declared {
+				jobs = append(jobs, job)
+			}
+		}
+	}
+	r.mu.Unlock()
 	version := generated.RunnerProtocolVersion(generated.ProtocolVersion)
 	sdkVersion := SDKVersion
 	capacity := int64(r.cfg.Capacity)
 	announcement := generated.RunnerAnnouncement{
 		ConcurrencyCapacity: &capacity,
 		HandlerKeys:         keys,
+		Jobs:                jobs,         // nil is omitted from the frame (omitempty)
 		Labels:              r.cfg.Labels, // nil is omitted from the frame (omitempty)
 		ProtocolVersion:     &version,
 		SDKVersion:          &sdkVersion,
@@ -434,6 +498,27 @@ func (r *Runner) announcement() *generated.AnnounceFrame {
 		announcement.RunnerVersion = &r.cfg.RunnerVersion
 	}
 	return &generated.AnnounceFrame{Announcement: announcement, Type: generated.TypeAnnounce}
+}
+
+// onDeclared logs and passes on what Tron did with the declared jobs on a new connection.
+func (r *Runner) onDeclared(s *session) {
+	switch s.declarations {
+	case declarationsUnsupported:
+		r.mu.Lock()
+		first := !r.declarationsUnsupportedReported
+		r.declarationsUnsupportedReported = true
+		r.mu.Unlock()
+		if first {
+			r.logger.Warn(logPrefix + DeclarationsNotSupported)
+		}
+	case declarationsAnswered:
+		for _, result := range s.declared {
+			logDeclared(r.logger, result)
+			if r.hooks.OnJobDeclared != nil {
+				r.hooks.OnJobDeclared(result)
+			}
+		}
+	}
 }
 
 // readLoop dispatches frames until the connection ends. It never blocks on a handler.
