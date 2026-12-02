@@ -1,0 +1,13 @@
+/* serde_json::Value in a block comment is not code. */
+fn scheme<'a>(url: &'a str) -> Result<&'a str, Error> {
+    let quote = '"';
+    match url.split("://").next() {
+        Some(other) => Err(Error::Configuration(format!("unsupported URL scheme `{other}`"))),
+        None => Ok(r"C:\path"),
+    }
+}
+
+fn decode(text: &str) -> Result<ServerFrame, serde_json::Error> {
+    let name = key.replace('-', "_");
+    serde_json::from_str::<ServerFrame>(text)
+}

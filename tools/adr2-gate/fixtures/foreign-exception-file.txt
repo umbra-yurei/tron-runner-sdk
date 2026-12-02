@@ -1,0 +1,8 @@
+// A schema-generation helper.
+//
+// adr2-opaque-file: schema-generation input; the document is the thing being transformed, not a shape to decode
+func read(text []byte) map[string]any {
+	var v map[string]any
+	_ = json.Unmarshal(text, &v)
+	return v
+}

@@ -1,0 +1,8 @@
+public void NewerOutcome()
+{
+    var frame = Announced("nightly").ToJson().Replace("\"unchanged\"", "\"superseded_by_a_newer_tron\"");
+    var verbatim = @"{""type"":""announced""}";
+    var raw = """{"type": "work"}""";
+    var interpolated = $"{{\"delivery_id\":\"{id}\"}}";
+    var serialized = JsonSerializer.Serialize(frame).Replace("conflict", "unknown");
+}

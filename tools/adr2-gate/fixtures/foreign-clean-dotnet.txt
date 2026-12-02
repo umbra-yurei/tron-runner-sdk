@@ -1,0 +1,9 @@
+// JsonDocument in a comment is not code.
+public static ServerFrame Decode(string text)
+{
+    var message = $"handler key `{key}` is registered {count} times";
+    var quote = '"';
+    var path = @"C:\tron\secrets";
+    var name = key.Replace("-", "_");
+    return (ServerFrame)JsonSerializer.Deserialize(text, typeof(ServerFrame), Converter.Settings)!;
+}

@@ -1,0 +1,11 @@
+func decode(t *testing.T, text []byte) string {
+	var frame map[string]any
+	if err := json.Unmarshal(text, &frame); err != nil {
+		t.Fatal(err)
+	}
+	var loose interface{}
+	_ = json.Unmarshal(text, &loose)
+	var older map[string]interface{}
+	_ = json.Unmarshal(text, &older)
+	return frame["type"].(string)
+}

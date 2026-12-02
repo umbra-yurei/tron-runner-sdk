@@ -1,0 +1,11 @@
+func TestAnnounced(t *testing.T) {
+	want := `{"type":"announced","jobs":[]}`
+	if got != want {
+		t.Fatalf("got %s", got)
+	}
+	if !strings.Contains(got, "\"status\":\"applied\"") {
+		t.Fatal("not applied")
+	}
+	patched := strings.ReplaceAll(got, `"unchanged"`, `"conflict"`)
+	_ = patched
+}

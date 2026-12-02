@@ -1,0 +1,11 @@
+import json
+from json import loads as parse
+
+
+def kind_of(text: str) -> str:
+    document = json.loads(text)
+    return document["type"]
+
+
+def decoded(text: str) -> protocol.WorkFrame:
+    return protocol.work_frame_from_dict(json.loads(text))
