@@ -15,6 +15,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from . import _frames
+from .declaration import DECLARATIONS_NOT_SUPPORTED, MAX_JOB_DECLARATIONS, JobDeclaration, log_result
 from ._version import __version__
 from .errors import (
     AcceptRefusedError,
@@ -38,7 +39,9 @@ from .generated.protocol import (
     AnnouncedFrame,
     AuthenticatedFrame,
     AuthenticationFailedFrame,
+    JobDeclarationResult,
     ProtocolErrorFrame,
+    ProtocolViolation,
     ReportRecordedFrame,
     ReportRejectedFrame,
     WorkFrame,
@@ -71,6 +74,8 @@ class _Session:
         self.websocket = websocket
         self.session_id: UUID | None = None
         self.announced = False
+        # Set once the announcement was sent again without jobs to a Tron that cannot read them.
+        self.without_jobs = False
         self.lost = asyncio.Event()
         self.pending_accepts: dict[UUID, asyncio.Future[AcceptedFrame]] = {}
 
@@ -89,6 +94,12 @@ class Runner:
     ``labels`` (for example ``["env=prod"]``) are announced on every connection; Tron only delivers a job that
     requires labels to a runner carrying all of them. Each must be one the worker key allows, or ``start`` raises
     `AnnouncementRejectedError`. ``None`` (the default) announces no labels.
+
+    A handler registered with ``job=JobDeclaration(...)`` also declares the scheduled job that runs it: the declarations
+    are announced on every connection and Tron creates or updates each as a job managed by code. Tron's answer for each
+    declaration is logged (a refusal with its typed reason) and passed to ``on_job_declared``. A refused declaration
+    never stops the runner or its other handlers. Against a Tron that does not take declarations the runner announces
+    its handlers without them and logs "declarations not supported by this server" once.
     """
 
     def __init__(
@@ -105,6 +116,7 @@ class Runner:
         on_delivery_accepted: Callable[[Delivery], None] | None = None,
         on_report_recorded: Callable[[RecordedReport], None] | None = None,
         on_error: Callable[[TronRunnerError], None] | None = None,
+        on_job_declared: Callable[[JobDeclarationResult], None] | None = None,
     ) -> None:
         self._url = runner_url(base_url)
         self._token = token
@@ -120,8 +132,11 @@ class Runner:
         self._on_delivery_accepted = on_delivery_accepted
         self._on_report_recorded = on_report_recorded
         self._on_error = on_error
+        self._on_job_declared = on_job_declared
 
         self._handlers: dict[str, Handler] = {}
+        self._declarations: dict[str, JobDeclaration] = {}
+        self._declarations_unsupported_reported = False
         self._session: _Session | None = None
         self._ever_connected = False
         self._stopping = False
@@ -134,19 +149,29 @@ class Runner:
         self._tasks: set[asyncio.Task[None]] = set()
         self._changed = asyncio.Event()
 
-    def register(self, handler_key: str, handler: Handler) -> None:
-        """Register `handler` for `handler_key`; the set of keys is what is announced."""
+    def register(self, handler_key: str, handler: Handler, *, job: JobDeclaration | None = None) -> None:
+        """Register `handler` for `handler_key`; the set of keys is what is announced.
+
+        With `job`, also declare the scheduled job that runs this handler (see `JobDeclaration`). A runner declares at
+        most `MAX_JOB_DECLARATIONS` jobs.
+        """
         if self._supervisor is not None:
             raise RuntimeError("handlers must be registered before the runner starts: the announcement is fixed per connection")
         if handler_key in self._handlers:
             raise ValueError(f"a handler is already registered for {handler_key!r}")
+        if job is not None:
+            if not isinstance(job, JobDeclaration):
+                raise TypeError(f"job is a JobDeclaration, not {type(job).__name__}")
+            if len(self._declarations) >= MAX_JOB_DECLARATIONS:
+                raise ValueError(f"Tron takes at most {MAX_JOB_DECLARATIONS} job declarations per runner")
+            self._declarations[handler_key] = job
         self._handlers[handler_key] = handler
 
-    def handler(self, handler_key: str) -> Callable[[Handler], Handler]:
+    def handler(self, handler_key: str, *, job: JobDeclaration | None = None) -> Callable[[Handler], Handler]:
         """Decorator form of `register`."""
 
         def decorate(function: Handler) -> Handler:
-            self.register(handler_key, function)
+            self.register(handler_key, function, job=job)
             return function
 
         return decorate
@@ -274,18 +299,9 @@ class Runner:
         match frame:
             case AuthenticatedFrame():
                 session.session_id = frame.session_id
-                self._send_background(
-                    session,
-                    _frames.announce_frame(
-                        handler_keys=list(self._handlers),
-                        concurrency_capacity=self._capacity,
-                        display_name=self._display_name,
-                        runner_version=self._runner_version,
-                        labels=self._labels,
-                        sdk_version=__version__,
-                    ),
-                )
+                self._announce(session, with_jobs=True)
             case AnnouncedFrame():
+                self._on_declarations(session, frame.jobs)
                 session.announced = True
                 self._ever_connected = True
                 self._session = session
@@ -297,6 +313,18 @@ class Runner:
             case AuthenticationFailedFrame():
                 raise AuthenticationFailedError()
             case ProtocolErrorFrame():
+                # A Tron without declaration support cannot decode an announcement carrying `jobs` and answers it as a
+                # malformed message, leaving the connection unannounced: announce again on it, without the jobs.
+                if (
+                    not session.announced
+                    and self._declarations
+                    and not session.without_jobs
+                    and session.session_id is not None
+                    and frame.reason == ProtocolViolation.MALFORMED_MESSAGE
+                ):
+                    session.without_jobs = True
+                    self._announce(session, with_jobs=False)
+                    return
                 if not session.announced:
                     raise AnnouncementRejectedError(frame.reason)
                 self._emit_error(ProtocolViolationError(frame.reason))
@@ -310,6 +338,34 @@ class Runner:
                 self._resolve_answer(frame.delivery_id, recorded=RecordedReport(frame.delivery_id, frame.late))
             case ReportRejectedFrame():
                 self._resolve_answer(frame.delivery_id, rejection=ReportRejectedError(frame.delivery_id, frame.reason))
+
+    def _announce(self, session: _Session, *, with_jobs: bool) -> None:
+        jobs = [job.to_protocol(key) for key, job in self._declarations.items()] if with_jobs else []
+        self._send_background(
+            session,
+            _frames.announce_frame(
+                handler_keys=list(self._handlers),
+                concurrency_capacity=self._capacity,
+                display_name=self._display_name,
+                runner_version=self._runner_version,
+                labels=self._labels,
+                jobs=jobs or None,
+                sdk_version=__version__,
+            ),
+        )
+
+    def _on_declarations(self, session: _Session, results: list[JobDeclarationResult] | None) -> None:
+        if not self._declarations:
+            return
+        if session.without_jobs or results is None:
+            # A Tron that reads the announcement but does not answer its jobs did not take them either.
+            if not self._declarations_unsupported_reported:
+                self._declarations_unsupported_reported = True
+                logger.warning("%s", DECLARATIONS_NOT_SUPPORTED)
+            return
+        for result in results:
+            log_result(logger, result)
+            self._notify(self._on_job_declared, result)
 
     def _send_background(self, session: _Session, payload: str) -> None:
         task = asyncio.create_task(self._send(session, payload))

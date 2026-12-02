@@ -51,7 +51,8 @@ class FakeTron:
     """Accepts connections, answers authenticate and announce, and records the runner's frames.
 
     `on_announced(connection, number)` runs after each announcement; `on_frame` handles the
-    accept and report frames, already decoded through the generated bindings.
+    accept and report frames, already decoded through the generated bindings. `answer_announcement`
+    chooses the frame that answers an announcement (default: `announced` with no job results).
     """
 
     def __init__(self, *, accept_token: str = "good") -> None:
@@ -63,6 +64,7 @@ class FakeTron:
         self.received: list[RunnerFrame] = []
         self.on_announced: Callable[[ServerConnection, int], Awaitable[None]] | None = None
         self.on_frame: Callable[[ServerConnection, RunnerFrame], Awaitable[None]] | None = None
+        self.answer_announcement: Callable[[protocol.RunnerAnnouncement], str] = lambda _: announced()
         self.port = 0
         self._server: Any = None
 
@@ -100,7 +102,10 @@ class FakeTron:
             if isinstance(runner_frame, protocol.AnnounceFrame):
                 self.announcements.append(runner_frame.announcement)
                 self.raw_announcements.append(json.loads(message)["announcement"])
-                await connection.send(frame(protocol.AnnouncedFrame(type=protocol.AnnouncedFrameType.ANNOUNCED)))
+                answer = self.answer_announcement(runner_frame.announcement)
+                await connection.send(answer)
+                if json.loads(answer)["type"] != protocol.ServerFrameKind.ANNOUNCED.value:
+                    continue
                 if self.on_announced is not None:
                     await self.on_announced(connection, number)
             elif self.on_frame is not None:
@@ -121,3 +126,11 @@ def report_recorded(delivery_id: UUID, late: bool = False) -> str:
 
 def report_rejected(delivery_id: UUID, reason: protocol.ReportRejection) -> str:
     return frame(protocol.ReportRejectedFrame(delivery_id=delivery_id, reason=reason, type=protocol.ReportRejectedEventType.REPORT_REJECTED))
+
+
+def announced(jobs: list[protocol.JobDeclarationResult] | None = None) -> str:
+    return frame(protocol.AnnouncedFrame(type=protocol.AnnouncedFrameType.ANNOUNCED, jobs=jobs))
+
+
+def protocol_error(reason: protocol.ProtocolViolation) -> str:
+    return frame(protocol.ProtocolErrorFrame(reason=reason, type=protocol.ProtocolErrorFrameType.PROTOCOL_ERROR))
