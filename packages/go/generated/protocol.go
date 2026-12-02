@@ -205,6 +205,16 @@ func (r *ConnectedEvent) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
+func UnmarshalDeclaredVersion(data []byte) (DeclaredVersion, error) {
+	var r DeclaredVersion
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *DeclaredVersion) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
 func UnmarshalDeliveryAcceptedEvent(data []byte) (DeliveryAcceptedEvent, error) {
 	var r DeliveryAcceptedEvent
 	err := json.Unmarshal(data, &r)
@@ -252,6 +262,16 @@ func UnmarshalJobDeclaration(data []byte) (JobDeclaration, error) {
 }
 
 func (r *JobDeclaration) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobDeclarationConflict(data []byte) (JobDeclarationConflict, error) {
+	var r JobDeclarationConflict
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeclarationConflict) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
@@ -850,11 +870,42 @@ type JobDeclarationResult struct {
 // The job already matched the declaration; nothing was written.
 //
 // The declaration was refused and no job was changed.
+//
+// The job keeps following another declaration of the same name that a
+// live session of this worker key announces (typically the previous
+// version during a rolling deploy); this one is recorded as a conflict
+// and nothing was written. Once no live session announces the job's
+// declaration any more and exactly one other declaration is live, Tron
+// applies that one without another `announce`.
 type JobDeclarationOutcome struct {
-	// The declared job.                       
-	JobID               *string                `json:"job_id,omitempty"`
-	Status              Status                 `json:"status"`
-	Reason              *JobDeclarationRefusal `json:"reason,omitempty"`
+	// The declared job.                                   
+	//                                                     
+	// The declared job, unchanged.                        
+	JobID                          *string                 `json:"job_id,omitempty"`
+	Status                         Status                  `json:"status"`
+	Reason                         *JobDeclarationRefusal  `json:"reason,omitempty"`
+	Conflict                       *JobDeclarationConflict `json:"conflict,omitempty"`
+}
+
+// Two or more different declarations of one job name, announced at once by
+// live sessions of one worker key. The job follows `pinned`; versions are
+// reported to tell the sides apart and are never used to rank them.
+type JobDeclarationConflict struct {
+	// Every other declaration a live session announces for the job, one                  
+	// entry per distinct hash and version pair, ordered by hash.                         
+	Others                                                              []DeclaredVersion `json:"others"`
+	Pinned                                                              DeclaredVersion   `json:"pinned"`
+}
+
+// One declaration of a job, identified by its hash, and the versions of a
+// runner that announced it.
+type DeclaredVersion struct {
+	// Hash of the whole declaration.                                   
+	DeclarationHash                                             string  `json:"declaration_hash"`
+	// The announcing runner's `runner_version`, if it sent one.        
+	RunnerVersion                                               *string `json:"runner_version,omitempty"`
+	// The announcing runner's `sdk_version`, if it sent one.           
+	SDKVersion                                                  *string `json:"sdk_version,omitempty"`
 }
 
 // Must be the first frame on a new connection. Anything else, or no
@@ -1259,6 +1310,7 @@ type Status string
 
 const (
 	Applied   Status = "applied"
+	Conflict  Status = "conflict"
 	Refused   Status = "refused"
 	Unchanged Status = "unchanged"
 )

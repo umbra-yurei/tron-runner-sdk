@@ -502,9 +502,18 @@ pub struct JobDeclarationResult {
 /// The job already matched the declaration; nothing was written.
 ///
 /// The declaration was refused and no job was changed.
+///
+/// The job keeps following another declaration of the same name that a
+/// live session of this worker key announces (typically the previous
+/// version during a rolling deploy); this one is recorded as a conflict
+/// and nothing was written. Once no live session announces the job's
+/// declaration any more and exactly one other declaration is live, Tron
+/// applies that one without another `announce`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobDeclarationOutcome {
     /// The declared job.
+    ///
+    /// The declared job, unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_id: Option<String>,
 
@@ -513,6 +522,38 @@ pub struct JobDeclarationOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
 
     pub reason: Option<JobDeclarationRefusal>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub conflict: Option<JobDeclarationConflict>,
+}
+
+/// Two or more different declarations of one job name, announced at once by
+/// live sessions of one worker key. The job follows `pinned`; versions are
+/// reported to tell the sides apart and are never used to rank them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobDeclarationConflict {
+    /// Every other declaration a live session announces for the job, one
+    /// entry per distinct hash and version pair, ordered by hash.
+    pub others: Vec<DeclaredVersion>,
+
+    pub pinned: DeclaredVersion,
+}
+
+/// One declaration of a job, identified by its hash, and the versions of a
+/// runner that announced it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeclaredVersion {
+    /// Hash of the whole declaration.
+    pub declaration_hash: String,
+
+    /// The announcing runner's `runner_version`, if it sent one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runner_version: Option<String>,
+
+    /// The announcing runner's `sdk_version`, if it sent one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sdk_version: Option<String>,
 }
 
 /// Why a job declaration was refused.
@@ -568,6 +609,8 @@ pub enum JobDeclarationRefusal {
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Applied,
+
+    Conflict,
 
     Refused,
 

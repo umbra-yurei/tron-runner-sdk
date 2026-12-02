@@ -508,6 +508,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/worker-api-keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateWorkerApiKeySettings"];
+        trace?: never;
+    };
     "/api/worker-api-keys/{key_id}/revoke": {
         parameters: {
             query?: never;
@@ -730,6 +746,18 @@ export interface components {
          */
         DatabaseHealthStatus: "ready" | "unavailable";
         /**
+         * @description One declaration of a job, identified by its hash, and the versions of a
+         *     runner that announced it.
+         */
+        DeclaredVersion: {
+            /** @description Hash of the whole declaration. */
+            declaration_hash: string;
+            /** @description The announcing runner's `runner_version`, if it sent one. */
+            runner_version?: string | null;
+            /** @description The announcing runner's `sdk_version`, if it sent one. */
+            sdk_version?: string | null;
+        };
+        /**
          * Format: int32
          * @description Which attempt of a run's delivery slot a delivery row is. The first push is
          *     attempt 1; each retry is the previous attempt plus one.
@@ -839,6 +867,23 @@ export interface components {
             /** @description IANA time-zone name the cron expression is read in. Omitted means UTC. */
             time_zone?: string | null;
         };
+        /**
+         * @description Two or more different declarations of one job name, announced at once by
+         *     live sessions of one worker key. The job follows `pinned`; versions are
+         *     reported to tell the sides apart and are never used to rank them.
+         */
+        JobDeclarationConflict: {
+            /**
+             * @description Every other declaration a live session announces for the job, one
+             *     entry per distinct hash and version pair, ordered by hash.
+             */
+            others: components["schemas"]["DeclaredVersion"][];
+            /**
+             * @description The declaration the job currently follows, with the versions of the
+             *     runner that last wrote it.
+             */
+            pinned: components["schemas"]["DeclaredVersion"];
+        };
         /** @description The notification part of a job declaration: what to notify on, not who. */
         JobDeclarationNotifications: {
             /** @description Events to notify on; at least one. */
@@ -852,12 +897,28 @@ export interface components {
         };
         /** @description Where a code-managed job's declaration came from. Read-only. */
         JobDeclarationOriginResponse: {
+            conflict?: null | components["schemas"]["JobDeclarationConflict"];
             /** @description Hash of the declaration last reconciled into the job. */
             declaration_hash?: string | null;
             /** Format: date-time */
             last_declared_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the job was marked no longer declared: it stayed undeclared for
+             *     the whole grace period, and Tron paused it unless it was already
+             *     paused. Cleared, with Tron's pause, when a live runner declares it
+             *     again. Tron never deletes the job.
+             */
+            no_longer_declared_at?: string | null;
             runner_version?: string | null;
             sdk_version?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when no live runner of the declaring worker key declares this
+             *     job. Present from the first scheduler tick that sees it undeclared
+             *     until a live runner declares it again.
+             */
+            undeclared_since?: string | null;
             /**
              * Format: uuid
              * @description The worker key whose runner declared the job, if it still exists.
@@ -889,6 +950,16 @@ export interface components {
             reason: components["schemas"]["JobDeclarationRefusal"];
             /** @enum {string} */
             status: "refused";
+        } | {
+            /** @description What the job follows and what else is announced. */
+            conflict: components["schemas"]["JobDeclarationConflict"];
+            /**
+             * Format: uuid
+             * @description The declared job, unchanged.
+             */
+            job_id: string;
+            /** @enum {string} */
+            status: "conflict";
         };
         /** @description Why a job declaration was refused. */
         JobDeclarationRefusal: "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
@@ -974,6 +1045,8 @@ export interface components {
             /** @enum {string} */
             mode: "opt_out";
         };
+        /** @enum {string} */
+        JobPauseOrigin: "owner" | "tron";
         /** @description Full, typed configuration accepted when creating or replacing a job. */
         JobRequest: {
             delivery_mode: components["schemas"]["JobDeliveryMode"];
@@ -1051,6 +1124,7 @@ export interface components {
              */
             next_run_at?: string | null;
             overlap_policy: components["schemas"]["OverlapPolicy"];
+            paused_by?: null | components["schemas"]["JobPauseOrigin"];
             /**
              * Format: uuid
              * @description The identifier of the job's public page. It identifies the job to the
@@ -2254,6 +2328,11 @@ export interface components {
         WorkerApiKeyRequest: {
             /** @description The labels runners authenticated by this key may announce. */
             allowed_labels?: components["schemas"]["RunnerLabelSet"];
+            /**
+             * @description Delete this key's code-managed jobs once they are marked no longer
+             *     declared, instead of leaving them paused. Off unless set.
+             */
+            auto_prune_undeclared_jobs?: boolean;
             /** @description A label for the owner to recognise the worker by; not secret. */
             name: string;
         };
@@ -2263,6 +2342,11 @@ export interface components {
          */
         WorkerApiKeyResponse: {
             allowed_labels: components["schemas"]["RunnerLabelSet"];
+            /**
+             * @description Whether the scheduler deletes this key's code-managed jobs once they
+             *     are marked no longer declared, instead of leaving them paused.
+             */
+            auto_prune_undeclared_jobs: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
@@ -2271,6 +2355,20 @@ export interface components {
             /** Format: date-time */
             revoked_at?: string | null;
             status: components["schemas"]["WorkerApiKeyStatus"];
+        };
+        /**
+         * @description Body of `PATCH /api/worker-api-keys/{key_id}`: the key's changeable
+         *     settings.
+         */
+        WorkerApiKeySettingsRequest: {
+            /**
+             * @description Delete this key's code-managed jobs once they are marked no longer
+             *     declared (no live runner of the key declared them for the whole grace
+             *     period), through the same delete an owner uses, instead of leaving
+             *     them paused. Turning it on prunes jobs already marked on the next
+             *     scheduler tick.
+             */
+            auto_prune_undeclared_jobs: boolean;
         };
         /**
          * @description Whether a worker API key can still authenticate a runner.
@@ -4971,6 +5069,84 @@ export interface operations {
              *     X-Cruma-Org, or is a service principal, which gets no organization access
              */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /**
+             * @description Membership of the named organization could not be determined, so the
+             *     request was refused
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    updateWorkerApiKeySettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The organization the caller is acting in. Omit it entirely for personal context. The caller must be an active member of the named organization: a non-member (or a service principal) is refused with 403, and a membership check that cannot be completed with 503. */
+                "x-cruma-org"?: components["schemas"]["OrgId"];
+            };
+            path: {
+                /** @description Worker API key id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerApiKeySettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Worker API key settings updated; revoked keys can be changed too */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerApiKeyResponse"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The caller is not an active member of the organization named by
+             *     X-Cruma-Org, or is a service principal, which gets no organization access
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The database is unavailable */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

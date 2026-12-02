@@ -383,15 +383,58 @@ export interface JobDeclarationResult {
  * The job already matched the declaration; nothing was written.
  *
  * The declaration was refused and no job was changed.
+ *
+ * The job keeps following another declaration of the same name that a
+ * live session of this worker key announces (typically the previous
+ * version during a rolling deploy); this one is recorded as a conflict
+ * and nothing was written. Once no live session announces the job's
+ * declaration any more and exactly one other declaration is live, Tron
+ * applies that one without another `announce`.
  */
 export interface JobDeclarationOutcome {
     /**
      * The declared job.
+     *
+     * The declared job, unchanged.
      */
-    job_id?: string;
-    status:  Status;
-    reason?: JobDeclarationRefusal;
+    job_id?:   string;
+    status:    Status;
+    reason?:   JobDeclarationRefusal;
+    conflict?: JobDeclarationConflict;
     [property: string]: any;
+}
+
+/**
+ * Two or more different declarations of one job name, announced at once by
+ * live sessions of one worker key. The job follows `pinned`; versions are
+ * reported to tell the sides apart and are never used to rank them.
+ */
+export interface JobDeclarationConflict {
+    /**
+     * Every other declaration a live session announces for the job, one
+     * entry per distinct hash and version pair, ordered by hash.
+     */
+    others: DeclaredVersion[];
+    pinned: DeclaredVersion;
+}
+
+/**
+ * One declaration of a job, identified by its hash, and the versions of a
+ * runner that announced it.
+ */
+export interface DeclaredVersion {
+    /**
+     * Hash of the whole declaration.
+     */
+    declaration_hash: string;
+    /**
+     * The announcing runner's `runner_version`, if it sent one.
+     */
+    runner_version?: null | string;
+    /**
+     * The announcing runner's `sdk_version`, if it sent one.
+     */
+    sdk_version?: null | string;
 }
 
 /**
@@ -416,7 +459,7 @@ export interface JobDeclarationOutcome {
  */
 export type JobDeclarationRefusal = "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
 
-export type Status = "applied" | "unchanged" | "refused";
+export type Status = "applied" | "unchanged" | "refused" | "conflict";
 
 export type AnnouncedFrameType = "announced";
 
@@ -1025,6 +1068,14 @@ export class Convert {
         return JSON.stringify(uncast(value, r("ConnectedEvent")), null, 2);
     }
 
+    public static toDeclaredVersion(json: string): DeclaredVersion {
+        return cast(JSON.parse(json), r("DeclaredVersion"));
+    }
+
+    public static declaredVersionToJson(value: DeclaredVersion): string {
+        return JSON.stringify(uncast(value, r("DeclaredVersion")), null, 2);
+    }
+
     public static toDeliveryAcceptedEvent(json: string): DeliveryAcceptedEvent {
         return cast(JSON.parse(json), r("DeliveryAcceptedEvent"));
     }
@@ -1063,6 +1114,14 @@ export class Convert {
 
     public static jobDeclarationToJson(value: JobDeclaration): string {
         return JSON.stringify(uncast(value, r("JobDeclaration")), null, 2);
+    }
+
+    public static toJobDeclarationConflict(json: string): JobDeclarationConflict {
+        return cast(JSON.parse(json), r("JobDeclarationConflict"));
+    }
+
+    public static jobDeclarationConflictToJson(value: JobDeclarationConflict): string {
+        return JSON.stringify(uncast(value, r("JobDeclarationConflict")), null, 2);
     }
 
     public static toJobDeclarationNotifications(json: string): JobDeclarationNotifications {
@@ -1629,7 +1688,17 @@ const typeMap: any = {
         { json: "job_id", js: "job_id", typ: u(undefined, "") },
         { json: "status", js: "status", typ: r("Status") },
         { json: "reason", js: "reason", typ: u(undefined, r("JobDeclarationRefusal")) },
+        { json: "conflict", js: "conflict", typ: u(undefined, r("JobDeclarationConflict")) },
     ], "any"),
+    "JobDeclarationConflict": o([
+        { json: "others", js: "others", typ: a(r("DeclaredVersion")) },
+        { json: "pinned", js: "pinned", typ: r("DeclaredVersion") },
+    ], false),
+    "DeclaredVersion": o([
+        { json: "declaration_hash", js: "declaration_hash", typ: "" },
+        { json: "runner_version", js: "runner_version", typ: u(undefined, u(null, "")) },
+        { json: "sdk_version", js: "sdk_version", typ: u(undefined, u(null, "")) },
+    ], false),
     "AuthenticateFrame": o([
         { json: "token", js: "token", typ: "" },
         { json: "type", js: "type", typ: r("AuthenticateFrameType") },
@@ -1852,6 +1921,7 @@ const typeMap: any = {
     ],
     "Status": [
         "applied",
+        "conflict",
         "refused",
         "unchanged",
     ],
