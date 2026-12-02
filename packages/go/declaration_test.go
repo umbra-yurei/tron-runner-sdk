@@ -3,10 +3,10 @@ package tronrunner
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -38,14 +38,10 @@ func debugLogger(out *syncBuffer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
-func readRaw(ctx context.Context, ws *websocket.Conn) ([]byte, error) {
-	_, data, err := ws.Read(ctx)
-	return data, err
-}
-
-// handshakeTron authenticates the runner, then calls answer with each raw announce frame it sends
-// until answer reports the connection announced. It returns the raw announce frames.
-func handshakeTron(ctx context.Context, ws *websocket.Conn, answer func(raw []byte, announce generated.AnnounceFrame) (reply interface{ Marshal() ([]byte, error) }, announced bool)) ([][]byte, error) {
+// handshakeTron authenticates the runner, then calls answer with each announce frame it sends,
+// decoded with the generated bindings, until answer reports the connection announced. It returns
+// the announce frames.
+func handshakeTron(ctx context.Context, ws *websocket.Conn, answer func(announce generated.AnnounceFrame) (reply interface{ Marshal() ([]byte, error) }, announced bool)) ([]generated.AnnounceFrame, error) {
 	if _, err := readAuthenticateFrame(ctx, ws); err != nil {
 		return nil, err
 	}
@@ -53,23 +49,19 @@ func handshakeTron(ctx context.Context, ws *websocket.Conn, answer func(raw []by
 	if err := sendFrame(ctx, ws, &authenticated); err != nil {
 		return nil, err
 	}
-	var raws [][]byte
+	var sent []generated.AnnounceFrame
 	for {
-		raw, err := readRaw(ctx, ws)
+		announce, err := readAnnounceFrame(ctx, ws)
 		if err != nil {
-			return raws, err
+			return sent, err
 		}
-		raws = append(raws, raw)
-		announce, err := generated.UnmarshalAnnounceFrame(raw)
-		if err != nil {
-			return raws, err
-		}
-		reply, announced := answer(raw, announce)
+		sent = append(sent, *announce)
+		reply, announced := answer(*announce)
 		if err := sendFrame(ctx, ws, reply); err != nil {
-			return raws, err
+			return sent, err
 		}
 		if announced {
-			return raws, nil
+			return sent, nil
 		}
 	}
 }
@@ -100,38 +92,57 @@ func TestJobDeclarationWireCarriesEverySetting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wire: %v", err)
 	}
+	got := roundTrip(t, wire)
+	zone, overlap := "Europe/Stockholm", generated.QueueOne
+	limit, count := int64(2), int64(2)
+	deliveryTimeout, lateness, grace, reminder := int64(45), int64(300), int64(30), int64(3600)
+	want := generated.JobDeclaration{
+		Name:                     "nightly",
+		HandlerKey:               "send-report",
+		Cron:                     "0 30 5 * * *",
+		TimeZone:                 &zone,
+		OverlapPolicy:            &overlap,
+		DeliveryTimeoutSeconds:   &deliveryTimeout,
+		LatenessThresholdSeconds: &lateness,
+		MissGraceSeconds:         &grace,
+		MissedRun:                &generated.MissedRunClass{Policy: generated.DeferredUntilRunner, Limit: &limit},
+		DeliveryMode:             &generated.DeliveryModeClass{Mode: generated.AdvancedAtLeast, Count: &count},
+		Notifications: &generated.JobDeclarationNotifications{
+			Events:                  []generated.NotificationEvent{generated.Failed, generated.Missed},
+			ReminderIntervalSeconds: &reminder,
+		},
+		RetryPolicy: &generated.RetryPolicy{
+			MaxAttempts: 3, Backoff: generated.Exponential, BackoffSeconds: 10, MaxBackoffSeconds: 60,
+			OnErr: true, OnDisconnect: true,
+			// Webhook-only settings stay off; the excerpt size is Tron's default, which it validates.
+			ResponseExcerptMaxBytes: unusedResponseExcerptMaxBytes,
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("wire declaration\n got %s\nwant %s", describe(got), describe(want))
+	}
+}
+
+// roundTrip sends a declaration through the generated encoder and decoder, as Tron reads it.
+func roundTrip(t *testing.T, wire generated.JobDeclaration) generated.JobDeclaration {
+	t.Helper()
 	data, err := wire.Marshal()
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	var got map[string]any
-	if err := json.Unmarshal(data, &got); err != nil {
+	decoded, err := generated.UnmarshalJobDeclaration(data)
+	if err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	want := map[string]any{
-		"name":                       "nightly",
-		"handler_key":                "send-report",
-		"cron":                       "0 30 5 * * *",
-		"time_zone":                  "Europe/Stockholm",
-		"overlap_policy":             "queue_one",
-		"delivery_timeout_seconds":   float64(45),
-		"lateness_threshold_seconds": float64(300),
-		"miss_grace_seconds":         float64(30),
-		"missed_run":                 map[string]any{"policy": "deferred_until_runner", "limit": float64(2)},
-		"delivery_mode":              map[string]any{"mode": "advanced_at_least", "count": float64(2)},
-		"notifications":              map[string]any{"events": []any{"failed", "missed"}, "reminder_interval_seconds": float64(3600)},
-		"retry_policy": map[string]any{
-			"max_attempts": float64(3), "backoff": "exponential", "backoff_seconds": float64(10), "max_backoff_seconds": float64(60),
-			"on_err": true, "on_accept_timeout": false, "on_disconnect": true,
-			"on_interrupted": false, "on_network_error": false, "on_retryable_status": false, "on_timeout": false,
-			"record_response_excerpt": false, "response_excerpt_max_bytes": float64(512),
-		},
+	return decoded
+}
+
+func describe(job generated.JobDeclaration) string {
+	data, err := job.Marshal()
+	if err != nil {
+		return err.Error()
 	}
-	gotJSON, _ := json.Marshal(got)
-	wantJSON, _ := json.Marshal(want)
-	if !bytes.Equal(gotJSON, wantJSON) {
-		t.Fatalf("wire declaration\n got %s\nwant %s", gotJSON, wantJSON)
-	}
+	return string(data)
 }
 
 func TestJobDeclarationWireOmitsSettingsLeftOut(t *testing.T) {
@@ -139,9 +150,9 @@ func TestJobDeclarationWireOmitsSettingsLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wire: %v", err)
 	}
-	data, _ := wire.Marshal()
-	if string(data) != `{"cron":"0 * * * * *","handler_key":"key","name":"minimal"}` {
-		t.Fatalf("minimal declaration on the wire: %s", data)
+	want := generated.JobDeclaration{Name: "minimal", HandlerKey: "key", Cron: "0 * * * * *"}
+	if got := roundTrip(t, wire); !reflect.DeepEqual(got, want) {
+		t.Fatalf("minimal declaration on the wire: got %s, want every optional setting omitted", describe(got))
 	}
 	for name, delivery := range map[string]*DeliveryMode{"every connected, all": DeliverToEveryConnected(0), "one runner": DeliverToOneRunner()} {
 		wire, err := JobDeclaration{Name: "n", Cron: "0 * * * * *", Delivery: delivery, MissedRun: SkipMissedRuns()}.wire("key")
@@ -192,12 +203,12 @@ func TestHandleRefusesMoreThanMaxJobDeclarations(t *testing.T) {
 }
 
 func TestRunnerWithoutDeclarationsAnnouncesNoJobs(t *testing.T) {
-	raws := make(chan []byte, 1)
+	announces := make(chan generated.AnnounceFrame, 1)
 	tron := newFakeTron(t, func(ctx context.Context, ws *websocket.Conn) error {
-		sent, err := handshakeTron(ctx, ws, func(_ []byte, _ generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
+		sent, err := handshakeTron(ctx, ws, func(generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
 			return &generated.AnnouncedFrame{Type: generated.TypeAnnounced}, true
 		})
-		raws <- sent[0]
+		announces <- sent[0]
 		if err != nil {
 			return err
 		}
@@ -212,9 +223,8 @@ func TestRunnerWithoutDeclarationsAnnouncesNoJobs(t *testing.T) {
 	if err := r.Connect(context.Background()); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	raw := <-raws
-	if bytes.Contains(raw, []byte(`"jobs"`)) {
-		t.Fatalf("a runner declaring nothing sent jobs: %s", raw)
+	if announce := <-announces; announce.Announcement.Jobs != nil {
+		t.Fatalf("a runner declaring nothing sent jobs: %+v", announce.Announcement.Jobs)
 	}
 	_ = r.Stop(context.Background())
 	if out.String() != "" {
@@ -226,7 +236,7 @@ func TestRunnerAnnouncesDeclarationsAndLogsEachResult(t *testing.T) {
 	announces := make(chan generated.AnnounceFrame, 1)
 	reports := make(chan *generated.ReportFrame, 1)
 	tron := newFakeTron(t, func(ctx context.Context, ws *websocket.Conn) error {
-		_, err := handshakeTron(ctx, ws, func(_ []byte, announce generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
+		_, err := handshakeTron(ctx, ws, func(announce generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
 			announces <- announce
 			return answerEach(announce, func(job generated.JobDeclaration) generated.JobDeclarationOutcome {
 				id := "job-" + job.Name
@@ -353,9 +363,9 @@ func TestRunnerFallsBackOnATronWithoutDeclarations(t *testing.T) {
 	var connections [][]generated.AnnounceFrame
 	tron := newFakeTron(t, func(ctx context.Context, ws *websocket.Conn) error {
 		var sent []generated.AnnounceFrame
-		_, err := handshakeTron(ctx, ws, func(raw []byte, announce generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
+		_, err := handshakeTron(ctx, ws, func(announce generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
 			sent = append(sent, announce)
-			if bytes.Contains(raw, []byte(`"jobs"`)) {
+			if len(announce.Announcement.Jobs) > 0 {
 				return &generated.ProtocolErrorFrame{Reason: generated.MalformedMessage, Type: generated.TypeProtocolError}, false
 			}
 			return &generated.AnnouncedFrame{Type: generated.TypeAnnounced}, true
@@ -411,7 +421,7 @@ func TestRunnerFallsBackOnATronWithoutDeclarations(t *testing.T) {
 // A Tron that reads the announcement but answers no jobs did not take them either.
 func TestRunnerReportsATronThatAnswersNoJobsAsUnsupported(t *testing.T) {
 	tron := newFakeTron(t, func(ctx context.Context, ws *websocket.Conn) error {
-		if _, err := handshakeTron(ctx, ws, func([]byte, generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
+		if _, err := handshakeTron(ctx, ws, func(generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
 			return &generated.AnnouncedFrame{Type: generated.TypeAnnounced}, true
 		}); err != nil {
 			return err
@@ -435,7 +445,7 @@ func TestRunnerReportsATronThatAnswersNoJobsAsUnsupported(t *testing.T) {
 // and a malformed_message answer to an announcement without jobs is not retried.
 func TestRunnerDoesNotRetryAnAnnouncementWithoutJobs(t *testing.T) {
 	tron := newFakeTron(t, func(ctx context.Context, ws *websocket.Conn) error {
-		_, err := handshakeTron(ctx, ws, func([]byte, generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
+		_, err := handshakeTron(ctx, ws, func(generated.AnnounceFrame) (interface{ Marshal() ([]byte, error) }, bool) {
 			return &generated.ProtocolErrorFrame{Reason: generated.MalformedMessage, Type: generated.TypeProtocolError}, true
 		})
 		return err
