@@ -17,10 +17,20 @@ import {
   SDK_VERSION,
   UnknownHandlerError,
   UnreachableError,
+  type DeliveryMode,
+  type JobDeclaration,
+  type MissedRun,
   type SecretStore,
 } from "../../../packages/typescript/src/index.ts";
 import { RUNNER_CHANNEL_ADDRESS } from "../../../packages/typescript/src/generated/protocol-version.ts";
-import type { HandlerScript, SecretStoreConfig, StartCommand } from "../../../packages/typescript/src/generated/protocol.ts";
+import type {
+  DeliveryModeObject,
+  HandlerScript,
+  JobDeclaration as WireJobDeclaration,
+  MissedRunObject,
+  SecretStoreConfig,
+  StartCommand,
+} from "../../../packages/typescript/src/generated/protocol.ts";
 
 function emit(event: AdapterEvent): void {
   process.stdout.write(encodeLine(event));
@@ -70,6 +80,7 @@ function build(command: StartCommand): Runner {
     ...(command.labels === undefined ? {} : { labels: command.labels }),
   });
   for (const script of command.handlers) {
+    const job = script.declaration === undefined || script.declaration === null ? undefined : declaration(script.declaration);
     runner.handle(script.handler_key, async (delivery) => {
       emit({
         type: "handler_invoked",
@@ -81,7 +92,7 @@ function build(command: StartCommand): Runner {
       });
       await sleep(script.delay_ms);
       return scriptedOutcome(script);
-    });
+    }, job);
   }
   runner.on("connected", (session) => emit({ type: "connected", session_id: session.sessionId }));
   runner.on("deliveryAccepted", (delivery) => emit({ type: "delivery_accepted", delivery_id: delivery.deliveryId }));
@@ -93,6 +104,66 @@ function build(command: StartCommand): Runner {
     else fail(error);
   });
   return runner;
+}
+
+function missedRun(wire: MissedRunObject): MissedRun {
+  return wire.policy === "skip" ? { policy: wire.policy } : { policy: wire.policy, limit: wire.limit ?? 0 };
+}
+
+function deliveryMode(wire: DeliveryModeObject): DeliveryMode {
+  switch (wire.mode) {
+    case "one_runner":
+      return { mode: wire.mode };
+    case "every_connected":
+      return {
+        mode: wire.mode,
+        ...(wire.minimum_success_count === undefined || wire.minimum_success_count === null ? {} : { minimumSuccessCount: wire.minimum_success_count }),
+      };
+    case "advanced_at_most":
+    case "advanced_at_least":
+      return { mode: wire.mode, count: wire.count ?? 0 };
+  }
+}
+
+/** The harness's wire declaration, rebuilt through the SDK's public `JobDeclaration`. */
+function declaration(wire: WireJobDeclaration): JobDeclaration {
+  const retry = wire.retry_policy;
+  return {
+    name: wire.name,
+    cron: wire.cron,
+    ...(wire.time_zone === undefined || wire.time_zone === null ? {} : { timeZone: wire.time_zone }),
+    ...(wire.overlap_policy === undefined ? {} : { overlapPolicy: wire.overlap_policy }),
+    ...(retry === undefined
+      ? {}
+      : {
+          retries: {
+            maxAttempts: retry.max_attempts,
+            backoff: retry.backoff,
+            backoffSeconds: retry.backoff_seconds,
+            maxBackoffSeconds: retry.max_backoff_seconds,
+            onErr: retry.on_err,
+            onAcceptTimeout: retry.on_accept_timeout,
+            onDisconnect: retry.on_disconnect,
+          },
+        }),
+    ...(wire.missed_run === undefined || wire.missed_run === null ? {} : { missedRun: missedRun(wire.missed_run) }),
+    ...(wire.delivery_mode === undefined || wire.delivery_mode === null ? {} : { deliveryMode: deliveryMode(wire.delivery_mode) }),
+    ...(wire.delivery_timeout_seconds === undefined || wire.delivery_timeout_seconds === null ? {} : { deliveryTimeoutSeconds: wire.delivery_timeout_seconds }),
+    ...(wire.lateness_threshold_seconds === undefined || wire.lateness_threshold_seconds === null
+      ? {}
+      : { latenessThresholdSeconds: wire.lateness_threshold_seconds }),
+    ...(wire.miss_grace_seconds === undefined || wire.miss_grace_seconds === null ? {} : { missGraceSeconds: wire.miss_grace_seconds }),
+    ...(wire.notifications === undefined || wire.notifications === null
+      ? {}
+      : {
+          notifications: {
+            events: wire.notifications.events,
+            ...(wire.notifications.reminder_interval_seconds === undefined || wire.notifications.reminder_interval_seconds === null
+              ? {}
+              : { reminderIntervalSeconds: wire.notifications.reminder_interval_seconds }),
+          },
+        }),
+  };
 }
 
 function scriptedOutcome(script: HandlerScript) {

@@ -14,11 +14,21 @@ import {
 import {
   Convert,
   type AcceptedFrame,
+  type JobDeclarationResult,
   type RunOutcome,
   type ServerFrameKind,
   type WorkFrame,
 } from "./generated/protocol.ts";
 import { PROTOCOL_VERSION, RUNNER_CHANNEL_ADDRESS } from "./generated/protocol-version.ts";
+import {
+  DECLARATIONS_NOT_SUPPORTED,
+  logDeclarationResult,
+  MAX_JOB_DECLARATIONS,
+  toWireDeclaration,
+  type JobDeclaration,
+  type RunnerLogger,
+  WARNINGS_ONLY,
+} from "./declaration.ts";
 import { err } from "./outcome.ts";
 import type { SecretStore } from "./secret-store.ts";
 import { SDK_VERSION } from "./generated/sdk-version.ts";
@@ -59,6 +69,11 @@ export interface RunnerOptions {
    * requires labels is only delivered to a runner carrying all of them. Omitted means no labels.
    */
   labels?: readonly string[];
+  /**
+   * Where what Tron did with each job declaration is written: `applied` at info, `unchanged` at debug, a refusal or
+   * conflict at warn. Defaults to warnings only, on stderr; pass `console` to see every line.
+   */
+  logger?: RunnerLogger;
   /** Reconnect delay: starts at `initialMs`, doubles up to `maxMs`. Defaults to 100 ms and 5 s. */
   backoff?: { initialMs?: number; maxMs?: number };
 }
@@ -80,6 +95,11 @@ export interface RunnerEvents {
   /** Tron accepted the delivery and its secret is persisted; the handler is about to run. */
   deliveryAccepted: (delivery: Delivery) => void;
   reportRecorded: (receipt: ReportReceipt) => void;
+  /**
+   * Tron's answer to one job declaration, on every connection: `applied`, `unchanged`, `refused` (with a typed
+   * `reason`) or `conflict`. A refused declaration changes no job and never stops the runner.
+   */
+  jobDeclared: (result: JobDeclarationResult) => void;
   /** Typed failures that happen after `start` resolved: refused accepts, rejected reports, deliveries for an unregistered handler and so on. */
   error: (error: TronRunnerError) => void;
 }
@@ -106,6 +126,8 @@ interface Connection {
   socket: WebSocket;
   session: RunnerSession | undefined;
   announced: boolean;
+  /** The announcement was sent again without jobs to a Tron that cannot read them. */
+  withoutJobs: boolean;
   closed: boolean;
   settle(result: ConnectResult): void;
 }
@@ -126,11 +148,14 @@ export class Runner {
   private readonly options: RunnerOptions;
   private readonly channelUrl: string;
   private readonly handlers = new Map<string, Handler>();
+  private readonly declarations = new Map<string, JobDeclaration>();
+  private declarationsUnsupportedReported = false;
   private readonly deliveries = new Map<string, Entry>();
   private readonly listeners: { [K in keyof RunnerEvents]: Set<RunnerEvents[K]> } = {
     connected: new Set(),
     deliveryAccepted: new Set(),
     reportRecorded: new Set(),
+    jobDeclared: new Set(),
     error: new Set(),
   };
   private phase: Phase = "idle";
@@ -148,10 +173,22 @@ export class Runner {
     this.backoffMs = this.backoffInitialMs;
   }
 
-  /** Registers the handler for a job's handler key. Everything registered before `start` is announced. */
-  handle(handlerKey: string, handler: Handler): this {
+  /**
+   * Registers the handler for a job's handler key. Everything registered before `start` is announced.
+   *
+   * With `job`, also declares the scheduled job that runs this handler: the declarations are announced on every
+   * connection and Tron creates or updates each as a job managed by code. A runner declares at most
+   * `MAX_JOB_DECLARATIONS` jobs.
+   */
+  handle(handlerKey: string, handler: Handler, job?: JobDeclaration): this {
     if (this.phase !== "idle") throw new RunnerStateError("handlers must be registered before start: the announcement is sent once per connection");
     if (this.handlers.has(handlerKey)) throw new RunnerStateError(`a handler is already registered for ${handlerKey}`);
+    if (job !== undefined) {
+      if (this.declarations.size >= MAX_JOB_DECLARATIONS) {
+        throw new RunnerStateError(`Tron takes at most ${MAX_JOB_DECLARATIONS} job declarations per runner`);
+      }
+      this.declarations.set(handlerKey, job);
+    }
     this.handlers.set(handlerKey, handler);
     return this;
   }
@@ -260,6 +297,7 @@ export class Runner {
         socket,
         session: undefined,
         announced: false,
+        withoutJobs: false,
         closed: false,
         settle: (result) => {
           if (settled) return;
@@ -353,9 +391,10 @@ export class Runner {
     switch (frame.type) {
       case "authenticated":
         connection.session = { sessionId: frame.session_id, workerApiKeyId: frame.worker_api_key_id };
-        connection.socket.send(this.announcement());
+        connection.socket.send(this.announcement(true));
         break;
       case "announced":
+        this.onDeclarationResults(connection, frame.jobs);
         this.onAnnounced(connection);
         break;
       case "authentication_failed":
@@ -368,6 +407,19 @@ export class Runner {
         }
         break;
       case "protocol_error":
+        // A Tron without declaration support cannot decode an announcement carrying `jobs` and answers it as a
+        // malformed message, leaving the connection unannounced: announce again on it, without the jobs.
+        if (
+          !connection.announced &&
+          !connection.withoutJobs &&
+          connection.session !== undefined &&
+          this.declarations.size > 0 &&
+          frame.reason === "malformed_message"
+        ) {
+          connection.withoutJobs = true;
+          connection.socket.send(this.announcement(false));
+          break;
+        }
         if (connection.announced) {
           this.emitError(new ProtocolViolationError(frame.reason));
         } else {
@@ -393,7 +445,8 @@ export class Runner {
     }
   }
 
-  private announcement(): string {
+  private announcement(withJobs: boolean): string {
+    const jobs = withJobs ? [...this.declarations].map(([handlerKey, job]) => toWireDeclaration(handlerKey, job)) : [];
     return Convert.announceFrameToJson({
       type: "announce",
       announcement: {
@@ -404,8 +457,26 @@ export class Runner {
         ...(this.options.displayName === undefined ? {} : { display_name: this.options.displayName }),
         ...(this.options.runnerVersion === undefined ? {} : { runner_version: this.options.runnerVersion }),
         ...(this.options.labels === undefined ? {} : { labels: [...this.options.labels] }),
+        ...(jobs.length === 0 ? {} : { jobs }),
       },
     });
+  }
+
+  private onDeclarationResults(connection: Connection, results: JobDeclarationResult[] | undefined): void {
+    if (this.declarations.size === 0) return;
+    const logger = this.options.logger ?? WARNINGS_ONLY;
+    if (connection.withoutJobs || results === undefined) {
+      // A Tron that reads the announcement but does not answer its jobs did not take them either.
+      if (!this.declarationsUnsupportedReported) {
+        this.declarationsUnsupportedReported = true;
+        logger.warn(`[tron-runner] ${DECLARATIONS_NOT_SUPPORTED}`);
+      }
+      return;
+    }
+    for (const result of results) {
+      logDeclarationResult(logger, result);
+      this.emit("jobDeclared", result);
+    }
   }
 
   private onAnnounced(connection: Connection): void {
