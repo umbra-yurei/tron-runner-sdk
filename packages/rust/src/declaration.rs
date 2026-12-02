@@ -137,8 +137,8 @@ impl JobDeclaration {
             time_zone: self.time_zone.clone(),
             overlap_policy: self.overlap_policy.clone(),
             retry_policy: self.retry_policy.as_ref().map(Retries::to_protocol),
-            missed_run: self.missed_run.as_ref().map(MissedRun::to_protocol),
-            delivery_mode: self.delivery_mode.as_ref().map(DeliveryMode::to_protocol),
+            missed_run: self.missed_run.map(MissedRun::to_protocol),
+            delivery_mode: self.delivery_mode.map(DeliveryMode::to_protocol),
             delivery_timeout_seconds: self.delivery_timeout_seconds.map(i64::from),
             lateness_threshold_seconds: self.lateness_threshold_seconds.map(i64::from),
             miss_grace_seconds: self.miss_grace_seconds.map(i64::from),
@@ -226,8 +226,8 @@ pub enum MissedRun {
 }
 
 impl MissedRun {
-    fn to_protocol(&self) -> MissedRunClass {
-        match *self {
+    fn to_protocol(self) -> MissedRunClass {
+        match self {
             Self::Skip => MissedRunClass {
                 policy: Policy::Skip,
                 limit: None,
@@ -263,8 +263,8 @@ pub enum DeliveryMode {
 }
 
 impl DeliveryMode {
-    fn to_protocol(&self) -> DeliveryModeClass {
-        let (mode, minimum_success_count, count) = match *self {
+    fn to_protocol(self) -> DeliveryModeClass {
+        let (mode, minimum_success_count, count) = match self {
             Self::OneRunner => (Mode::OneRunner, None, None),
             Self::EveryConnected { minimum_success_count } => (Mode::EveryConnected, minimum_success_count, None),
             Self::AdvancedAtMost { count } => (Mode::AdvancedAtMost, None, Some(count)),
@@ -378,14 +378,23 @@ mod tests {
     fn delivery_modes_carry_only_their_own_count() {
         let encode = |mode: DeliveryMode| serde_json::to_value(mode.to_protocol()).unwrap();
         assert_eq!(encode(DeliveryMode::OneRunner), json!({"mode": "one_runner"}));
-        assert_eq!(encode(DeliveryMode::AdvancedAtMost { count: 2 }), json!({"mode": "advanced_at_most", "count": 2}));
-        assert_eq!(encode(DeliveryMode::AdvancedAtLeast { count: 3 }), json!({"mode": "advanced_at_least", "count": 3}));
+        assert_eq!(
+            encode(DeliveryMode::AdvancedAtMost { count: 2 }),
+            json!({"mode": "advanced_at_most", "count": 2})
+        );
+        assert_eq!(
+            encode(DeliveryMode::AdvancedAtLeast { count: 3 }),
+            json!({"mode": "advanced_at_least", "count": 3})
+        );
         assert_eq!(
             encode(DeliveryMode::EveryConnected {
                 minimum_success_count: None
             }),
             json!({"mode": "every_connected"})
         );
-        assert_eq!(serde_json::to_value(MissedRun::Skip.to_protocol()).unwrap(), json!({"policy": "skip"}));
+        assert_eq!(
+            serde_json::to_value(MissedRun::Skip.to_protocol()).unwrap(),
+            json!({"policy": "skip"})
+        );
     }
 }

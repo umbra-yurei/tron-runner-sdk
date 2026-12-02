@@ -4,7 +4,7 @@ use cruma_tron_runner::{
         AcceptFrame, AcceptedFrame, AcceptedFrameType, AnnounceFrame, AnnouncedFrame, AnnouncedFrameType, AuthenticateFrame,
         AuthenticatedFrame, AuthenticatedFrameType, DeclaredVersion, JobDeclarationConflict, JobDeclarationOutcome, JobDeclarationRefusal,
         JobDeclarationResult, NotificationEvent, OverlapPolicy, ProtocolErrorFrame, ProtocolErrorFrameType, ProtocolViolation, ReportFrame,
-        RetryBackoff, RunnerFrameKind, RunnerFrameTag, Status, WorkFrame, WorkFrameType,
+        ReportRecordedEventType, ReportRecordedFrame, RetryBackoff, RunnerFrameKind, RunnerFrameTag, Status, WorkFrame, WorkFrameType,
     },
     Backoff, DeliveryMode, Endpoint, Error, Event, FileSecretStore, JobDeclaration, MissedRun, Retries, Runner, RunnerBuilder,
     MAX_JOB_DECLARATIONS,
@@ -131,7 +131,12 @@ async fn malformed(server: &mut Server) {
     .await;
 }
 
-fn result(name: &str, status: Status, reason: Option<JobDeclarationRefusal>, conflict: Option<JobDeclarationConflict>) -> JobDeclarationResult {
+fn result(
+    name: &str,
+    status: Status,
+    reason: Option<JobDeclarationRefusal>,
+    conflict: Option<JobDeclarationConflict>,
+) -> JobDeclarationResult {
     JobDeclarationResult {
         name: name.into(),
         outcome: JobDeclarationOutcome {
@@ -143,7 +148,7 @@ fn result(name: &str, status: Status, reason: Option<JobDeclarationRefusal>, con
     }
 }
 
-/// Sends `work` for `handler_key`, answers the accept, and returns the runner's report.
+/// Sends `work` for `handler_key`, answers the accept, records the runner's report and returns it.
 async fn deliver(server: &mut Server, handler_key: &str) -> ReportFrame {
     send(
         server,
@@ -169,7 +174,17 @@ async fn deliver(server: &mut Server, handler_key: &str) -> ReportFrame {
         },
     )
     .await;
-    receive_as(server, RunnerFrameKind::Report).await
+    let report: ReportFrame = receive_as(server, RunnerFrameKind::Report).await;
+    send(
+        server,
+        &ReportRecordedFrame {
+            delivery_id: DELIVERY.into(),
+            late: false,
+            report_recorded_frame_type: ReportRecordedEventType::ReportRecorded,
+        },
+    )
+    .await;
+    report
 }
 
 fn events() -> (impl Fn(Event) + Send + Sync + 'static, mpsc::UnboundedReceiver<Event>) {
@@ -218,16 +233,24 @@ async fn declarations_are_announced_with_their_handler_and_each_answer_is_an_eve
                     .delivery_mode(DeliveryMode::OneRunner),
                 |_| async { Ok("cleanup ran".to_owned()) },
             )
-            .on_job("sync", JobDeclaration::new("sync", "0 0 * * * *"), |_| async { Ok("sync ran".to_owned()) })
+            .on_job("sync", JobDeclaration::new("sync", "0 0 * * * *"), |_| async {
+                Ok("sync ran".to_owned())
+            })
             .connect(),
     );
     let (mut server, announce) = authenticate(&listener).await;
     let jobs = announce.announcement.jobs.expect("the announcement carries the declarations");
     let declared: Vec<(&str, &str)> = jobs.iter().map(|job| (job.name.as_str(), job.handler_key.as_str())).collect();
-    assert_eq!(declared, [("nightly-report", "report"), ("hourly-cleanup", "cleanup"), ("sync", "sync")]);
+    assert_eq!(
+        declared,
+        [("nightly-report", "report"), ("hourly-cleanup", "cleanup"), ("sync", "sync")]
+    );
     assert_eq!(jobs[0].time_zone.as_deref(), Some("Europe/Stockholm"));
     assert_eq!(jobs[0].overlap_policy, Some(OverlapPolicy::Skip));
-    assert_eq!(jobs[0].retry_policy.as_ref().map(|retries| (retries.max_attempts, retries.on_err)), Some((3, true)));
+    assert_eq!(
+        jobs[0].retry_policy.as_ref().map(|retries| (retries.max_attempts, retries.on_err)),
+        Some((3, true))
+    );
     assert_eq!(announce.announcement.handler_keys, ["cleanup", "plain", "report", "sync"]);
 
     let conflict = JobDeclarationConflict {
@@ -266,7 +289,12 @@ async fn declarations_are_announced_with_their_handler_and_each_answer_is_an_eve
 async fn a_runner_without_declarations_announces_no_jobs_field() {
     let (listener, endpoint) = listen().await;
     let (callback, mut events) = events();
-    let runner = tokio::spawn(builder(endpoint).on_event(callback).on("plain", |_| async { Ok(String::new()) }).connect());
+    let runner = tokio::spawn(
+        builder(endpoint)
+            .on_event(callback)
+            .on("plain", |_| async { Ok(String::new()) })
+            .connect(),
+    );
     let (stream, _) = listener.accept().await.unwrap();
     let mut server = accept_async(stream).await.unwrap();
     receive_as::<AuthenticateFrame>(&mut server, RunnerFrameKind::Authenticate).await;
@@ -291,7 +319,12 @@ async fn a_runner_without_declarations_announces_no_jobs_field() {
     assert_eq!(report.outcome.ok.as_deref(), Some(""));
     assert!(lines(log::Level::Warn, NOT_SUPPORTED_LINE).is_empty());
     runner.stop().await;
-    assert!(events.try_recv().is_err() || !matches!(events.try_recv(), Ok(Event::JobDeclared(_))));
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, Event::JobDeclared(_) | Event::DeclarationsUnsupported),
+            "a runner without declarations reports nothing about them: {event:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -301,7 +334,9 @@ async fn a_tron_that_cannot_read_declarations_is_reported_once_and_every_handler
     let runner = tokio::spawn(
         builder(endpoint)
             .on_event(callback)
-            .on_job("report", JobDeclaration::new("nightly-report", "0 30 5 * * *"), |_| async { Ok("report ran".to_owned()) })
+            .on_job("report", JobDeclaration::new("nightly-report", "0 30 5 * * *"), |_| async {
+                Ok("report ran".to_owned())
+            })
             .connect(),
     );
     // An older Tron cannot decode `jobs`: it answers `malformed_message` and leaves the connection unannounced.
@@ -309,7 +344,10 @@ async fn a_tron_that_cannot_read_declarations_is_reported_once_and_every_handler
     assert!(announce.announcement.jobs.is_some());
     malformed(&mut first).await;
     let again: AnnounceFrame = receive_as(&mut first, RunnerFrameKind::Announce).await;
-    assert_eq!(again.announcement.jobs, None, "the second announcement on the connection carries no jobs");
+    assert_eq!(
+        again.announcement.jobs, None,
+        "the second announcement on the connection carries no jobs"
+    );
     assert_eq!(again.announcement.handler_keys, ["report"]);
     announced(&mut first, None).await;
     let runner = runner.await.unwrap().expect("a Tron without declaration support still connects");
@@ -326,7 +364,7 @@ async fn a_tron_that_cannot_read_declarations_is_reported_once_and_every_handler
     malformed(&mut second).await;
     receive_as::<AnnounceFrame>(&mut second, RunnerFrameKind::Announce).await;
     announced(&mut second, None).await;
-    // `DeliveryAccepted` is still queued from the first connection; skip to the reconnect.
+    // The first connection's delivery events are still queued; skip to the reconnect.
     loop {
         if let Event::Connected { .. } = next_event(&mut events).await {
             break;
@@ -335,7 +373,8 @@ async fn a_tron_that_cannot_read_declarations_is_reported_once_and_every_handler
     // Another round trip, so a second `DeclarationsUnsupported` would already be queued behind `Connected`.
     let report = deliver(&mut second, "report").await;
     assert_eq!(report.outcome.ok.as_deref(), Some("report ran"));
-    assert!(matches!(next_event(&mut events).await, Event::DeliveryAccepted { .. }));
+    let after_reconnect = next_event(&mut events).await;
+    assert!(matches!(after_reconnect, Event::DeliveryAccepted { .. }), "got {after_reconnect:?}");
     assert_eq!(lines(log::Level::Warn, NOT_SUPPORTED_LINE).len(), 1, "one log line per runner");
     runner.stop().await;
 }
@@ -347,7 +386,9 @@ async fn a_tron_that_announces_without_answering_the_jobs_is_reported_as_not_sup
     let runner = tokio::spawn(
         builder(endpoint)
             .on_event(callback)
-            .on_job("report", JobDeclaration::new("nightly-report", "0 30 5 * * *"), |_| async { Ok(String::new()) })
+            .on_job("report", JobDeclaration::new("nightly-report", "0 30 5 * * *"), |_| async {
+                Ok(String::new())
+            })
             .connect(),
     );
     let (mut server, _) = authenticate(&listener).await;
@@ -381,9 +422,11 @@ async fn more_declarations_than_tron_takes_is_a_configuration_error() {
     let (_listener, endpoint) = listen().await;
     let mut builder = builder(endpoint);
     for index in 0..=MAX_JOB_DECLARATIONS {
-        builder = builder.on_job(format!("h{index}"), JobDeclaration::new(format!("j{index}"), "0 0 * * * *"), |_| async {
-            Ok(String::new())
-        });
+        builder = builder.on_job(
+            format!("h{index}"),
+            JobDeclaration::new(format!("j{index}"), "0 0 * * * *"),
+            |_| async { Ok(String::new()) },
+        );
     }
     assert!(matches!(builder.connect().await, Err(Error::Configuration(_))));
 }

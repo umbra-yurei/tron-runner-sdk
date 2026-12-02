@@ -33,8 +33,10 @@ pub struct Job {
 }
 
 /// Something that happened to the runner, reported to the callback given to [`RunnerBuilder::on_event`].
-/// Events arrive in the order they happened.
+/// Events arrive in the order they happened. New kinds of event may be added in later releases, so a `match` on it needs
+/// a wildcard arm.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Event {
     /// A session was established: authenticated and announced. Sent again after every reconnect.
     Connected {
@@ -138,7 +140,8 @@ impl RunnerBuilder {
         F: Fn(Job) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = JobResult> + Send + 'static,
     {
-        self.handlers.push((key.into(), Arc::new(move |job| Box::pin(handler(job))), Some(declaration)));
+        self.handlers
+            .push((key.into(), Arc::new(move |job| Box::pin(handler(job))), Some(declaration)));
         self
     }
 

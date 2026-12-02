@@ -1,8 +1,8 @@
 use crate::{
     declaration::{self, Declarations, DECLARATIONS_NOT_SUPPORTED},
     protocol::{
-        AcceptFrame, AcceptFrameType, RunnerAnnouncement, AcceptedFrame, AnnounceFrame, AnnounceFrameType, AuthenticateFrame, AuthenticateFrameType,
-        AnnouncedFrame, ProtocolViolation, ServerFrameKind, ServerFrameTag, WorkFrame,
+        AcceptFrame, AcceptFrameType, AcceptedFrame, AnnounceFrame, AnnounceFrameType, AnnouncedFrame, AuthenticateFrame,
+        AuthenticateFrameType, ProtocolViolation, RunnerAnnouncement, ServerFrameKind, ServerFrameTag, WorkFrame,
     },
     runner::{report_frame, Config, Event, Job, JobResult},
     Error,
