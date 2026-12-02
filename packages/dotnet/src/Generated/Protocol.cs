@@ -139,6 +139,13 @@ namespace Cruma.Tron.Runner.Generated
         public List<string> Build { get; set; }
 
         /// <summary>
+        /// Optional SDK features this adapter supports. Omitted means none.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("capabilities")]
+        public List<AdapterCapabilityElement> Capabilities { get; set; }
+
+        /// <summary>
         /// Program and arguments, run from `cwd`.
         /// </summary>
         [JsonPropertyName("command")]
@@ -236,6 +243,11 @@ namespace Cruma.Tron.Runner.Generated
     /// identified by its owner, the authenticated worker key and `name`: runners
     /// using another key declare their own copy. The job requires exactly the
     /// worker key's labels, so it is not declared here.
+    ///
+    /// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+    /// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+    /// without a declaration. Only sent to adapters registered with the `declarations`
+    /// capability.
     /// </summary>
     public partial class JobDeclaration
     {
@@ -931,6 +943,16 @@ namespace Cruma.Tron.Runner.Generated
     /// </summary>
     public partial class HandlerScript
     {
+        /// <summary>
+        /// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+        /// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+        /// without a declaration. Only sent to adapters registered with the `declarations`
+        /// capability.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("declaration")]
+        public JobDeclaration Declaration { get; set; }
+
         [JsonPropertyName("delay_ms")]
         public long DelayMs { get; set; }
 
@@ -1074,6 +1096,14 @@ namespace Cruma.Tron.Runner.Generated
     /// output.
     /// </summary>
     public enum AdapterEventKindEnum { AcceptRefused, ConnectFailed, Connected, DeliveryAccepted, Error, HandlerInvoked, Pending, Ready, ReportRecorded, ReportRejected, Stopped, UnknownHandler };
+
+    /// <summary>
+    /// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+    /// run only for adapters that declare it and are reported as skipped by capability for the
+    /// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
+    /// in `announce.jobs` (`HandlerScript.declaration`).
+    /// </summary>
+    public enum AdapterCapabilityElement { Declarations };
 
     public enum Mode { AdvancedAtLeast, AdvancedAtMost, EveryConnected, OneRunner };
 
@@ -1239,6 +1269,11 @@ namespace Cruma.Tron.Runner.Generated
     public partial class AcceptedFrame
     {
         public static AcceptedFrame FromJson(string json) => JsonSerializer.Deserialize<AcceptedFrame>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public class AdapterCapability
+    {
+        public static AdapterCapabilityElement FromJson(string json) => JsonSerializer.Deserialize<AdapterCapabilityElement>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
     public class AdapterCommandKind
@@ -1548,6 +1583,7 @@ namespace Cruma.Tron.Runner.Generated
         public static string ToJson(this AcceptRefusedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AcceptRefusedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AcceptedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this AdapterCapabilityElement self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AdapterCommandKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AdapterCommandTag self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AdapterErrorEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1621,6 +1657,7 @@ namespace Cruma.Tron.Runner.Generated
                 AcceptRefusalEnumConverter.Singleton,
                 AcceptRefusedEventTypeConverter.Singleton,
                 AcceptedFrameTypeConverter.Singleton,
+                AdapterCapabilityElementConverter.Singleton,
                 AdapterCommandKindEnumConverter.Singleton,
                 AdapterErrorEventTypeConverter.Singleton,
                 AdapterEventKindEnumConverter.Singleton,
@@ -1786,6 +1823,33 @@ namespace Cruma.Tron.Runner.Generated
         }
 
         public static readonly AcceptedFrameTypeConverter Singleton = new AcceptedFrameTypeConverter();
+    }
+
+    internal class AdapterCapabilityElementConverter : JsonConverter<AdapterCapabilityElement>
+    {
+        public override bool CanConvert(Type t) => t == typeof(AdapterCapabilityElement);
+
+        public override AdapterCapabilityElement Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            if (value == "declarations")
+            {
+                return AdapterCapabilityElement.Declarations;
+            }
+            throw new Exception("Cannot unmarshal type AdapterCapabilityElement");
+        }
+
+        public override void Write(Utf8JsonWriter writer, AdapterCapabilityElement value, JsonSerializerOptions options)
+        {
+            if (value == AdapterCapabilityElement.Declarations)
+            {
+                JsonSerializer.Serialize(writer, "declarations", options);
+                return;
+            }
+            throw new Exception("Cannot marshal type AdapterCapabilityElement");
+        }
+
+        public static readonly AdapterCapabilityElementConverter Singleton = new AdapterCapabilityElementConverter();
     }
 
     internal class AdapterCommandKindEnumConverter : JsonConverter<AdapterCommandKindEnum>

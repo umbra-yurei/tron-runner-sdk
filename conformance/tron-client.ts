@@ -5,6 +5,7 @@ import type { components, paths } from "./generated/tron-api.d.ts";
 
 export type JobRun = components["schemas"]["JobRunResponse"];
 export type RunStatus = components["schemas"]["RunStatus"];
+export type Job = components["schemas"]["JobResponse"];
 export type DeliveryState = components["schemas"]["DeliveryState"];
 
 export interface RunnerJobOptions {
@@ -57,6 +58,24 @@ export class TronUser {
     });
     if (!data) throw new Error(`creating job failed: ${JSON.stringify(error)}`);
     return data.id;
+  }
+
+  /** The user's live jobs named `name`; a declared job's name is unique per worker key, so more than one is possible. */
+  async findJobsByName(name: string): Promise<Job[]> {
+    const { data, error } = await this.client.GET("/api/jobs");
+    if (!data) throw new Error(`listing jobs failed: ${JSON.stringify(error)}`);
+    return data.filter((job) => job.name === name);
+  }
+
+  /** Polls until exactly one live job is named `name` (declarations are applied just after `announced`). */
+  async waitForJob(name: string, timeoutMs: number): Promise<Job> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const [job, ...others] = await this.findJobsByName(name);
+      if (job && others.length === 0) return job;
+      if (Date.now() > deadline) throw new Error(`expected one job named ${name} within ${timeoutMs}ms, found ${others.length + (job ? 1 : 0)}`);
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    }
   }
 
   async triggerRun(jobId: string): Promise<JobRun> {

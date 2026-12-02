@@ -55,7 +55,10 @@ const selected = scenarios.filter((scenario) => !scenarioFilter || scenario.name
 
 if (process.argv.includes("--list")) {
   for (const adapter of adapters) {
-    for (const scenario of selected) console.log(`${adapter.name}: ${scenario.name}`);
+    for (const scenario of selected) {
+      const skip = scenario.requires !== undefined && !(adapter.capabilities ?? []).includes(scenario.requires);
+      console.log(`${adapter.name}: ${scenario.name}${skip ? ` (skipped by capability: ${scenario.requires})` : ""}`);
+    }
   }
   process.exit(0);
 }
@@ -78,10 +81,16 @@ for (const adapter of adapters) {
 
 const stack = await attachOrStart(repoRoot);
 let failures = 0;
+let skipped = 0;
 
 // Each case is its own dev user with its own adapter process, proxies and scratch directories, and most of its time is spent
 // waiting on Tron's 5 s scheduler tick, so cases run side by side. A case prints its result when it finishes.
 async function runCase(adapter: AdapterSpec, scenario: Scenario): Promise<void> {
+  if (scenario.requires !== undefined && !(adapter.capabilities ?? []).includes(scenario.requires)) {
+    skipped += 1;
+    console.log(`skip ${adapter.name} / ${scenario.name} (skipped by capability: ${scenario.requires} is not declared in its registration)`);
+    return;
+  }
   const context = new ScenarioContext(stack, adapter, repoRoot);
   const started = Date.now();
   try {
@@ -110,5 +119,6 @@ try {
 } finally {
   await stack.stop();
 }
-console.log(failures === 0 ? "conformance passed" : `${failures} conformance scenario(s) failed`);
+const skippedNote = skipped === 0 ? "" : `; ${skipped} case(s) skipped by capability`;
+console.log(failures === 0 ? `conformance passed${skippedNote}` : `${failures} conformance scenario(s) failed${skippedNote}`);
 process.exit(failures === 0 ? 0 : 1);

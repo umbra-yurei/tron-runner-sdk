@@ -193,6 +193,10 @@ pub struct AdapterRegistration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<Vec<String>>,
 
+    /// Optional SDK features this adapter supports. Omitted means none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<AdapterCapability>>,
+
     /// Program and arguments, run from `cwd`.
     pub command: Vec<String>,
 
@@ -201,6 +205,16 @@ pub struct AdapterRegistration {
 
     /// Name used by `--adapter` and in the report.
     pub name: String,
+}
+
+/// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+/// run only for adapters that declare it and are reported as skipped by capability for the
+/// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
+/// in `announce.jobs` (`HandlerScript.declaration`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdapterCapability {
+    Declarations,
 }
 
 /// Optional, at most once per connection, after `authenticated`: declares
@@ -268,6 +282,11 @@ pub struct RunnerAnnouncement {
 /// identified by its owner, the authenticated worker key and `name`: runners
 /// using another key declare their own copy. The job requires exactly the
 /// worker key's labels, so it is not declared here.
+///
+/// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+/// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+/// without a declaration. Only sent to adapters registered with the `declarations`
+/// capability.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobDeclaration {
     /// Cron expression with a seconds field, for example `0 30 5 * * *`.
@@ -1110,6 +1129,13 @@ pub struct StartCommand {
 /// hooks beyond its public API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandlerScript {
+    /// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+    /// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+    /// without a declaration. Only sent to adapters registered with the `declarations`
+    /// capability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<JobDeclaration>,
+
     pub delay_ms: i64,
 
     pub handler_key: String,

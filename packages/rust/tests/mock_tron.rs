@@ -66,6 +66,7 @@ async fn welcome(listener: &TcpListener) -> (Server, AnnounceFrame) {
     send(
         &mut server,
         &AnnouncedFrame {
+            jobs: None,
             announced_frame_type: AnnouncedFrameType::Announced,
         },
     )
@@ -382,6 +383,7 @@ async fn without_labels_the_announcement_carries_no_labels_field() {
     send(
         &mut server,
         &AnnouncedFrame {
+            jobs: None,
             announced_frame_type: AnnouncedFrameType::Announced,
         },
     )

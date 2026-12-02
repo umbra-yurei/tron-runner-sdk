@@ -29,6 +29,15 @@ checks is marked **[tested]**.
    - A label outside the authenticated worker key's allowed labels makes Tron answer the announcement with
      `protocol_error`, reason `invalid_announcement`; the SDK surfaces it as the typed `announcement_rejected` error
      carrying that reason and does not retry. **[tested]**
+   - **Declarations.** The caller may give a handler a job declaration (name, cron, time zone, retry policy and so on);
+     the SDK announces the declarations as the announcement's `jobs`, on the first connection and on every reconnect, and
+     Tron creates or updates a code-managed job for each. Tron answers `announced` with one result per job; the SDK
+     logs each result, a refusal with its typed reason. A refused job never stops the runner's other handlers or
+     declarations. A server without declaration support (it answers the announcement carrying `jobs` with
+     `protocol_error` `malformed_message`, or answers `announced` with no `jobs`) makes the SDK log one line,
+     "declarations not supported by this server", and announce again without `jobs` on the same connection. A runner
+     with no declarations announces exactly as before. **[tested]** (only for adapters declaring the `declarations`
+     capability; the rest are reported as skipped by capability)
 3. **Register handlers**: a handler is a function from a delivery (run id, job id, job name, delivery id, deadline)
    to an `Ok(message)` or `Err(message)` outcome. The set of registered handler keys is what is announced; Tron
    only pushes work for a job whose handler key a session announced. **[tested]**

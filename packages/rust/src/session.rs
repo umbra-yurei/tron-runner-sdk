@@ -1,7 +1,8 @@
 use crate::{
+    declaration::{self, Declarations, DECLARATIONS_NOT_SUPPORTED},
     protocol::{
-        AcceptFrame, AcceptFrameType, AcceptedFrame, AnnounceFrame, AnnounceFrameType, AuthenticateFrame, AuthenticateFrameType,
-        ProtocolViolation, ServerFrameKind, ServerFrameTag, WorkFrame,
+        AcceptFrame, AcceptFrameType, RunnerAnnouncement, AcceptedFrame, AnnounceFrame, AnnounceFrameType, AuthenticateFrame, AuthenticateFrameType,
+        AnnouncedFrame, ProtocolViolation, ServerFrameKind, ServerFrameTag, WorkFrame,
     },
     runner::{report_frame, Config, Event, Job, JobResult},
     Error,
@@ -33,6 +34,8 @@ pub(crate) struct Established {
     session_id: String,
     /// Frames Tron sent between `authenticated` and `announced`; they are processed first.
     early: Vec<String>,
+    /// What Tron answered for the declared jobs.
+    declarations: Declarations,
 }
 
 enum HandshakeError {
@@ -53,7 +56,7 @@ impl From<HandshakeError> for Error {
 
 enum Frame {
     Authenticated(crate::protocol::AuthenticatedFrame),
-    Announced,
+    Announced(AnnouncedFrame),
     AuthenticationFailed,
     Work(WorkFrame),
     Accepted(AcceptedFrame),
@@ -70,7 +73,7 @@ fn decode(text: &str) -> Result<Frame, Error> {
     }
     Ok(match parse::<ServerFrameTag>(text)?.server_frame_tag_type {
         ServerFrameKind::Authenticated => Frame::Authenticated(parse(text)?),
-        ServerFrameKind::Announced => Frame::Announced,
+        ServerFrameKind::Announced => Frame::Announced(parse(text)?),
         ServerFrameKind::AuthenticationFailed => Frame::AuthenticationFailed,
         ServerFrameKind::Work => Frame::Work(parse(text)?),
         ServerFrameKind::Accepted => Frame::Accepted(parse(text)?),
@@ -121,6 +124,9 @@ async fn exchange(config: &Config) -> Result<Established, HandshakeError> {
     socket.send(encode(&authenticate)).await.map_err(|error| transport(&error))?;
     let mut session_id = None;
     let mut early = Vec::new();
+    let declares_jobs = config.announcement.jobs.is_some();
+    // Set once the announcement was re-sent without jobs to a Tron that cannot read them.
+    let mut without_jobs = false;
     loop {
         let text = next_text(&mut socket)
             .await
@@ -134,10 +140,36 @@ async fn exchange(config: &Config) -> Result<Established, HandshakeError> {
                 };
                 socket.send(encode(&announce)).await.map_err(|error| transport(&error))?;
             }
-            Ok(Frame::Announced) => {
+            Ok(Frame::Announced(announced)) => {
                 let session_id =
                     session_id.ok_or_else(|| HandshakeError::Transport("Tron announced a session that was never authenticated".into()))?;
-                return Ok(Established { socket, session_id, early });
+                let declarations = match (declares_jobs, without_jobs, announced.jobs) {
+                    (false, _, _) => Declarations::None,
+                    (true, false, Some(results)) => Declarations::Answered(results),
+                    // A Tron that reads the announcement but does not answer its jobs did not take them either.
+                    (true, _, _) => Declarations::Unsupported,
+                };
+                return Ok(Established {
+                    socket,
+                    session_id,
+                    early,
+                    declarations,
+                });
+            }
+            // A Tron without declaration support cannot decode an announcement carrying `jobs` and answers it as a malformed
+            // message, leaving the connection unannounced: announce again on it, without the jobs.
+            Ok(Frame::ProtocolError(frame))
+                if declares_jobs && !without_jobs && session_id.is_some() && frame.reason == ProtocolViolation::MalformedMessage =>
+            {
+                without_jobs = true;
+                let announce = AnnounceFrame {
+                    announcement: RunnerAnnouncement {
+                        jobs: None,
+                        ..config.announcement.clone()
+                    },
+                    announce_frame_type: AnnounceFrameType::Announce,
+                };
+                socket.send(encode(&announce)).await.map_err(|error| transport(&error))?;
             }
             Ok(Frame::AuthenticationFailed) => return Err(HandshakeError::AuthenticationFailed),
             Ok(Frame::ProtocolError(frame)) => return Err(HandshakeError::AnnouncementRejected(frame.reason)),
@@ -167,6 +199,8 @@ pub(crate) struct Actor {
     outstanding: BTreeMap<String, JobResult>,
     /// Outstanding reports already sent on the current connection.
     sent: BTreeSet<String>,
+    /// Whether a Tron without declaration support was already reported; it is reported once per runner.
+    declarations_unsupported_reported: bool,
 }
 
 impl Actor {
@@ -181,6 +215,7 @@ impl Actor {
             running: 0,
             outstanding: BTreeMap::new(),
             sent: BTreeSet::new(),
+            declarations_unsupported_reported: false,
         }
     }
 
@@ -288,8 +323,10 @@ impl Actor {
             mut socket,
             session_id,
             early,
+            declarations,
         } = established;
         self.emit(Event::Connected { session_id });
+        self.on_declarations(declarations);
         for text in early {
             if self.on_frame(&mut socket, &text).await.is_err() {
                 return Served::Lost;
@@ -316,6 +353,25 @@ impl Actor {
                     Some(message) => self.on_message(message),
                     None => return Served::Finished,
                 },
+            }
+        }
+    }
+
+    fn on_declarations(&mut self, declarations: Declarations) {
+        match declarations {
+            Declarations::None => {}
+            Declarations::Answered(results) => {
+                for result in results {
+                    declaration::log_result(&result);
+                    self.emit(Event::JobDeclared(result));
+                }
+            }
+            Declarations::Unsupported => {
+                if !self.declarations_unsupported_reported {
+                    self.declarations_unsupported_reported = true;
+                    log::warn!("tron runner: {DECLARATIONS_NOT_SUPPORTED}");
+                    self.emit(Event::DeclarationsUnsupported);
+                }
             }
         }
     }
@@ -385,7 +441,7 @@ impl Actor {
                 }
             }
             Frame::ProtocolError(error) => self.fail(Error::ProtocolViolation(error.reason)),
-            Frame::Authenticated(_) | Frame::Announced | Frame::AuthenticationFailed => {
+            Frame::Authenticated(_) | Frame::Announced(_) | Frame::AuthenticationFailed => {
                 self.fail(Error::UnexpectedFrame("a handshake frame on an established connection".into()));
             }
         }

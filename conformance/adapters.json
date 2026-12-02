@@ -43,7 +43,10 @@
         "-p",
         "cruma-tron-runner-conformance-adapter"
       ],
-      "cwd": "."
+      "cwd": ".",
+      "capabilities": [
+        "declarations"
+      ]
     },
     {
       "name": "go",

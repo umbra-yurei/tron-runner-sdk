@@ -32,6 +32,10 @@
         },
         "delay_ms": {
           "type": "integer"
+        },
+        "declaration": {
+          "$ref": "#/definitions/JobDeclaration",
+          "description": "The job the SDK declares beside this handler, passed to the SDK's declaration option; its `handler_key` equals this script's `handler_key`. Omitted means the handler is registered without a declaration. Only sent to adapters registered with the `declarations` capability."
         }
       },
       "additionalProperties": false
@@ -523,6 +527,13 @@
       ],
       "additionalProperties": true
     },
+    "AdapterCapability": {
+      "type": "string",
+      "description": "An optional SDK feature an adapter declares it supports. Scenarios that need a capability run only for adapters that declare it and are reported as skipped by capability for the rest. `declarations`: the SDK takes a job declaration beside a handler and announces it in `announce.jobs` (`HandlerScript.declaration`).",
+      "enum": [
+        "declarations"
+      ]
+    },
     "AdapterRegistration": {
       "type": "object",
       "description": "One SDK adapter the conformance runner can drive.",
@@ -550,6 +561,14 @@
         "cwd": {
           "type": "string",
           "description": "Working directory, relative to the repository root."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AdapterCapability"
+          },
+          "uniqueItems": true,
+          "description": "Optional SDK features this adapter supports. Omitted means none."
         }
       },
       "required": [

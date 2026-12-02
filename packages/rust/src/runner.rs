@@ -1,7 +1,8 @@
 use crate::{
-    protocol::{ReportFrame, RunnerAnnouncement},
+    declaration::MAX_JOB_DECLARATIONS,
+    protocol::{JobDeclarationResult, ReportFrame, RunnerAnnouncement},
     session::{self, Actor, Message},
-    Endpoint, Error, FileSecretStore, SecretStore, SDK_VERSION, SUPPORTED_PROTOCOL,
+    Endpoint, Error, FileSecretStore, JobDeclaration, SecretStore, SDK_VERSION, SUPPORTED_PROTOCOL,
 };
 use futures_util::future::BoxFuture;
 use std::{collections::BTreeMap, future::Future, sync::Arc, time::Duration};
@@ -54,6 +55,13 @@ pub enum Event {
         /// Whether Tron considered the report late.
         late: bool,
     },
+    /// Tron's answer to one job declared with [`RunnerBuilder::on_job`], sent after every [`Event::Connected`] for each
+    /// declaration in the order they were registered. A refused declaration changes no job and does not affect the runner's
+    /// other handlers or declarations; it is also logged at `warn` with its typed reason.
+    JobDeclared(JobDeclarationResult),
+    /// Tron does not take job declarations: the runner announced its handlers without them and every handler is still
+    /// served. Sent and logged once per runner.
+    DeclarationsUnsupported,
     /// A typed refusal or failure that has no caller to return to: [`Error::AcceptRefused`],
     /// [`Error::ReportRejected`], [`Error::ProtocolViolation`], and the like.
     Error(Error),
@@ -97,7 +105,7 @@ pub(crate) struct Config {
 pub struct RunnerBuilder {
     endpoint: Endpoint,
     token: String,
-    handlers: Vec<(String, Handler)>,
+    handlers: Vec<(String, Handler, Option<JobDeclaration>)>,
     concurrency_capacity: i64,
     display_name: Option<String>,
     runner_version: Option<String>,
@@ -117,7 +125,20 @@ impl RunnerBuilder {
         F: Fn(Job) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = JobResult> + Send + 'static,
     {
-        self.handlers.push((key.into(), Arc::new(move |job| Box::pin(handler(job)))));
+        self.handlers.push((key.into(), Arc::new(move |job| Box::pin(handler(job))), None));
+        self
+    }
+
+    /// Registers the handler for `key`, as [`on`](Self::on) does, and declares the scheduled job it runs. Tron creates the
+    /// job on connect (and keeps it matching the declaration on every reconnect) as a job managed by code; its answer for
+    /// each declaration arrives as [`Event::JobDeclared`]. A declaration Tron refuses never stops the runner or its other
+    /// handlers. Against a Tron that does not take declarations the runner announces its handlers without them.
+    pub fn on_job<F, Fut>(mut self, key: impl Into<String>, declaration: JobDeclaration, handler: F) -> Self
+    where
+        F: Fn(Job) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = JobResult> + Send + 'static,
+    {
+        self.handlers.push((key.into(), Arc::new(move |job| Box::pin(handler(job))), Some(declaration)));
         self
     }
 
@@ -194,10 +215,20 @@ impl RunnerBuilder {
             return Err(Error::Configuration("register at least one handler with `on`".into()));
         }
         let mut handlers = BTreeMap::new();
-        for (key, handler) in self.handlers {
+        let mut jobs = Vec::new();
+        for (key, handler, declaration) in self.handlers {
+            if let Some(declaration) = declaration {
+                jobs.push(declaration.to_protocol(&key));
+            }
             if handlers.insert(key.clone(), handler).is_some() {
                 return Err(Error::Configuration(format!("handler key `{key}` is registered twice")));
             }
+        }
+        if jobs.len() > MAX_JOB_DECLARATIONS {
+            return Err(Error::Configuration(format!(
+                "{} jobs are declared; Tron takes at most {MAX_JOB_DECLARATIONS} per runner",
+                jobs.len()
+            )));
         }
         let store: Arc<dyn SecretStore> = match self.store {
             Some(store) => store,
@@ -209,7 +240,7 @@ impl RunnerBuilder {
             concurrency_capacity: Some(self.concurrency_capacity),
             display_name: self.display_name,
             handler_keys: handlers.keys().cloned().collect(),
-            jobs: None,
+            jobs: (!jobs.is_empty()).then_some(jobs),
             labels: self.labels,
             protocol_version: Some(SUPPORTED_PROTOCOL),
             runner_version: self.runner_version,

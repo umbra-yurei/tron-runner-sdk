@@ -6,7 +6,7 @@ import { AdapterProcess, type AdapterSpec } from "./adapter-process.ts";
 import type { Stack } from "./stack.ts";
 import { TronUser } from "./tron-client.ts";
 import { RunnerProxy, type ProxyOptions } from "./ws-proxy.ts";
-import type { HandlerOutcomeKind, HandlerScript, SecretStoreKind } from "../packages/typescript/src/generated/protocol.ts";
+import type { AdapterCapability, HandlerOutcomeKind, JobDeclaration, HandlerScript, SecretStoreKind } from "../packages/typescript/src/generated/protocol.ts";
 import { RUNNER_CHANNEL_ADDRESS } from "../packages/typescript/src/generated/protocol-version.ts";
 
 export interface StartOptions {
@@ -24,6 +24,11 @@ export interface StartOptions {
 
 export function handler(key: string, outcome: HandlerOutcomeKind, message: string, delayMs = 0): HandlerScript {
   return { handler_key: key, outcome, message, delay_ms: delayMs };
+}
+
+/** `script` with a job declaration beside it. Only a scenario that requires the `declarations` capability may use it. */
+export function declared(script: HandlerScript, declaration: JobDeclaration): HandlerScript {
+  return { ...script, declaration };
 }
 
 /** One scenario's resources: a fresh dev user, adapters, proxies and scratch directories, all released afterwards. */
@@ -53,6 +58,11 @@ export class ScenarioContext {
     return url.toString();
   }
 
+  /** Whether the adapter under test declares `capability` in its registration. */
+  supports(capability: AdapterCapability): boolean {
+    return this.spec.capabilities?.includes(capability) ?? false;
+  }
+
   scratchDirectory(): string {
     const directory = mkdtempSync(join(tmpdir(), "tron-sdk-conformance-"));
     this.directories.push(directory);
@@ -67,6 +77,9 @@ export class ScenarioContext {
 
   /** Spawns an adapter and sends `start`; returns it after its `ready` event. */
   async launch(options: StartOptions): Promise<AdapterProcess> {
+    if (options.handlers.some((script) => script.declaration !== undefined) && !this.supports("declarations")) {
+      throw new Error(`a scenario gave a declaration to ${this.spec.name}, which does not declare the \`declarations\` capability; the scenario must require it`);
+    }
     const adapter = new AdapterProcess(this.spec, this.repoRoot);
     this.adapters.push(adapter);
     adapter.ready = await adapter.expect("ready");
