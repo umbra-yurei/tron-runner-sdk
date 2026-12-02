@@ -74,7 +74,9 @@ Contract for each message is in the schema's descriptions. In short:
 2. On `start`, build the SDK with the given URL, token, handlers (each a scripted `Ok`/`Err` reply after
    `delay_ms`), capacity and secret store (`file` is the SDK default; `tampered` and `retaining` wrap it), connect,
    and write `connected` (and again after every reconnect) or `connect_failed`. When `start` carries `labels`, give
-   them to the SDK's labels option; every adapter must support it.
+   them to the SDK's labels option; every adapter must support it. When a handler script carries a `declaration`, pass it
+   to the SDK's declaration option beside that handler (only adapters that declare the `declarations` capability are
+   sent them).
 3. Write `handler_invoked`, `delivery_accepted`, `report_recorded`, `accept_refused` and `report_rejected` as the SDK
    goes. An `error` event means the SDK failed outside the typed paths and fails the scenario.
 4. `list_pending` -> `pending`; `report_pending` reports an earlier accepted delivery from the secret store.
@@ -86,7 +88,16 @@ that reads only `type`, then dispatched to the generated decoder for that kind; 
 The Python adapter (`adapters/python/adapter.py`) uses the SDK's public API, so it needs the package's
 virtualenv first: `python3 -m venv packages/python/.venv && packages/python/.venv/bin/pip install -e 'packages/python[dev]'`.
 
-Register it in [`adapters.json`](adapters.json) (`name`, `command`, `cwd` relative to the repository root, and an optional `build` command the runner executes once from `cwd` before launching: a compiled SDK builds its adapter there, because a `go run`/`cargo run` wrapper would leave an orphan child when the harness kills the adapter). Every adapter runs every scenario; none can be skipped. The
+Register it in [`adapters.json`](adapters.json) (`name`, `command`, `cwd` relative to the repository root, and an optional `build` command the runner executes once from `cwd` before launching: a compiled SDK builds its adapter there, because a `go run`/`cargo run` wrapper would leave an orphan child when the harness kills the adapter, and optional `capabilities`). A
+scenario that needs an optional SDK feature names the capability it requires (`AdapterCapability` in the schema, today
+only `declarations`); it runs for adapters that declare that capability and is printed as `skip … (skipped by capability)`
+for the rest, and the closing line counts the skipped cases. The release run takes each packed adapter's capabilities
+from this file. Before the first case the harness also asks the Tron under test which capabilities it speaks
+(`server-support.ts`: it announces an empty `jobs` list on a fresh worker key, and `announced` means Tron takes
+declarations) and prints the answer. A scenario that requires a capability also needs Tron to support it, unless it
+names that capability in `serverLacks`, in which case it runs only against a Tron without it: so the release run,
+pinned to the Tron production runs, proves the declaration fallback against an older Tron and the declaration
+scenarios against one that takes them. The
 reference adapter in `adapters/reference/` implements all of this on Node's WebSocket and is what keeps the harness
 itself tested.
 

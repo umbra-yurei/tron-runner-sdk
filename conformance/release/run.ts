@@ -9,7 +9,7 @@
 //   npm run conformance:release -- --scenario drains  one scenario (same caveat)
 //   --keep                                            keep conformance/.run/release/<run>/ (logs, packed artifacts); it is kept on failure anyway
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Convert } from "../../packages/typescript/src/generated/protocol.ts";
@@ -90,8 +90,14 @@ async function main(runId: string, work: string): Promise<number> {
   for (const [index, sdk] of adapters.entries()) {
     for (const packed of sdk.artifacts) console.log(`  ${sdks[index]}: ${packed.file} sha256 ${packed.sha256}`);
   }
+  // Capabilities come from the release tree's own registry, so the packed adapters declare exactly what the source ones do.
+  const declared = Convert.toAdapterRegistry(readFileSync(join(tree, "conformance/adapters.json"), "utf8")).adapters;
+  const registrations = adapters.map(({ registration }) => {
+    const capabilities = declared.find((candidate) => candidate.name === registration.name)?.capabilities;
+    return capabilities === undefined ? registration : { ...registration, capabilities };
+  });
   const registry = join(work, "adapters.json");
-  writeFileSync(registry, Convert.adapterRegistryToJson({ adapters: adapters.map(({ registration }) => registration) }));
+  writeFileSync(registry, Convert.adapterRegistryToJson({ adapters: registrations }));
 
   const tron = await startTron(steps, image, runId);
   const terminator = await startTerminator(certificates, tron.hostPort);

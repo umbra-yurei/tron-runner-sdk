@@ -237,6 +237,34 @@
         ],
         "description": "Why `accept` was refused."
       },
+      "DeclaredVersion": {
+        "type": "object",
+        "description": "One declaration of a job, identified by its hash, and the versions of a\nrunner that announced it.",
+        "required": [
+          "declaration_hash"
+        ],
+        "properties": {
+          "declaration_hash": {
+            "type": "string",
+            "description": "Hash of the whole declaration."
+          },
+          "runner_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The announcing runner's `runner_version`, if it sent one."
+          },
+          "sdk_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The announcing runner's `sdk_version`, if it sent one."
+          }
+        },
+        "additionalProperties": false
+      },
       "JobDeclaration": {
         "type": "object",
         "description": "One scheduled job a runner declares beside its handler. The job is\nidentified by its owner, the authenticated worker key and `name`: runners\nusing another key declare their own copy. The job requires exactly the\nworker key's labels, so it is not declared here.",
@@ -333,6 +361,28 @@
         },
         "additionalProperties": false
       },
+      "JobDeclarationConflict": {
+        "type": "object",
+        "description": "Two or more different declarations of one job name, announced at once by\nlive sessions of one worker key. The job follows `pinned`; versions are\nreported to tell the sides apart and are never used to rank them.",
+        "required": [
+          "pinned",
+          "others"
+        ],
+        "properties": {
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeclaredVersion"
+            },
+            "description": "Every other declaration a live session announces for the job, one\nentry per distinct hash and version pair, ordered by hash."
+          },
+          "pinned": {
+            "$ref": "#/components/schemas/DeclaredVersion",
+            "description": "The declaration the job currently follows, with the versions of the\nrunner that last wrote it."
+          }
+        },
+        "additionalProperties": false
+      },
       "JobDeclarationNotifications": {
         "type": "object",
         "description": "The notification part of a job declaration: what to notify on, not who.",
@@ -419,6 +469,32 @@
                 "type": "string",
                 "enum": [
                   "refused"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job keeps following another declaration of the same name that a\nlive session of this worker key announces (typically the previous\nversion during a rolling deploy); this one is recorded as a conflict\nand nothing was written. Once no live session announces the job's\ndeclaration any more and exactly one other declaration is live, Tron\napplies that one without another `announce`.",
+            "required": [
+              "job_id",
+              "conflict",
+              "status"
+            ],
+            "properties": {
+              "conflict": {
+                "$ref": "#/components/schemas/JobDeclarationConflict",
+                "description": "What the job follows and what else is announced."
+              },
+              "job_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The declared job, unchanged."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "conflict"
                 ]
               }
             }

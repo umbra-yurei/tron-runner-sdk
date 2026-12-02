@@ -276,6 +276,15 @@ class AdapterEventTag:
         return result
 
 
+class AdapterCapability(Enum):
+    """An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+    run only for adapters that declare it and are reported as skipped by capability for the
+    rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
+    in `announce.jobs` (`HandlerScript.declaration`).
+    """
+    DECLARATIONS = "declarations"
+
+
 @dataclass
 class AdapterRegistration:
     """One SDK adapter the conformance runner can drive."""
@@ -294,6 +303,8 @@ class AdapterRegistration:
     A compiled SDK builds its adapter here so `command` runs the binary itself: a wrapper
     such as `go run` would leave an orphan child behind when the harness kills the adapter.
     """
+    capabilities: Optional[List[AdapterCapability]] = None
+    """Optional SDK features this adapter supports. Omitted means none."""
 
     @staticmethod
     def from_dict(obj: Any) -> 'AdapterRegistration':
@@ -302,7 +313,8 @@ class AdapterRegistration:
         cwd = from_str(obj.get("cwd"))
         name = from_str(obj.get("name"))
         build = from_union([lambda x: from_list(from_str, x), from_none], obj.get("build"))
-        return AdapterRegistration(command, cwd, name, build)
+        capabilities = from_union([lambda x: from_list(AdapterCapability, x), from_none], obj.get("capabilities"))
+        return AdapterRegistration(command, cwd, name, build, capabilities)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -311,6 +323,8 @@ class AdapterRegistration:
         result["name"] = from_str(self.name)
         if self.build is not None:
             result["build"] = from_union([lambda x: from_list(from_str, x), from_none], self.build)
+        if self.capabilities is not None:
+            result["capabilities"] = from_union([lambda x: from_list(lambda x: to_enum(AdapterCapability, x), x), from_none], self.capabilities)
         return result
 
 
@@ -523,6 +537,11 @@ class JobDeclaration:
     identified by its owner, the authenticated worker key and `name`: runners
     using another key declare their own copy. The job requires exactly the
     worker key's labels, so it is not declared here.
+    
+    The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+    `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+    without a declaration. Only sent to adapters registered with the `declarations`
+    capability.
     """
     cron: str
     """Cron expression with a seconds field, for example `0 30 5 * * *`."""
@@ -694,6 +713,64 @@ class AnnounceFrame:
         return result
 
 
+@dataclass
+class DeclaredVersion:
+    """One declaration of a job, identified by its hash, and the versions of a
+    runner that announced it.
+    """
+    declaration_hash: str
+    """Hash of the whole declaration."""
+
+    runner_version: Optional[str] = None
+    """The announcing runner's `runner_version`, if it sent one."""
+
+    sdk_version: Optional[str] = None
+    """The announcing runner's `sdk_version`, if it sent one."""
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'DeclaredVersion':
+        assert isinstance(obj, dict)
+        declaration_hash = from_str(obj.get("declaration_hash"))
+        runner_version = from_union([from_none, from_str], obj.get("runner_version"))
+        sdk_version = from_union([from_none, from_str], obj.get("sdk_version"))
+        return DeclaredVersion(declaration_hash, runner_version, sdk_version)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["declaration_hash"] = from_str(self.declaration_hash)
+        if self.runner_version is not None:
+            result["runner_version"] = from_union([from_none, from_str], self.runner_version)
+        if self.sdk_version is not None:
+            result["sdk_version"] = from_union([from_none, from_str], self.sdk_version)
+        return result
+
+
+@dataclass
+class JobDeclarationConflict:
+    """Two or more different declarations of one job name, announced at once by
+    live sessions of one worker key. The job follows `pinned`; versions are
+    reported to tell the sides apart and are never used to rank them.
+    """
+    others: List[DeclaredVersion]
+    """Every other declaration a live session announces for the job, one
+    entry per distinct hash and version pair, ordered by hash.
+    """
+    pinned: DeclaredVersion
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'JobDeclarationConflict':
+        assert isinstance(obj, dict)
+        others = from_list(DeclaredVersion.from_dict, obj.get("others"))
+        pinned = DeclaredVersion.from_dict(obj.get("pinned"))
+        return JobDeclarationConflict(others, pinned)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["others"] = from_list(lambda x: to_class(DeclaredVersion, x), self.others)
+        result["pinned"] = to_class(DeclaredVersion, self.pinned)
+        return result
+
+
 class JobDeclarationRefusal(Enum):
     """Why a job declaration was refused.
     invalid_name: The declaration's `name` is blank.
@@ -727,6 +804,7 @@ class JobDeclarationRefusal(Enum):
 
 class Status(Enum):
     APPLIED = "applied"
+    CONFLICT = "conflict"
     REFUSED = "refused"
     UNCHANGED = "unchanged"
 
@@ -741,12 +819,22 @@ class JobDeclarationOutcome:
     The job already matched the declaration; nothing was written.
     
     The declaration was refused and no job was changed.
+    
+    The job keeps following another declaration of the same name that a
+    live session of this worker key announces (typically the previous
+    version during a rolling deploy); this one is recorded as a conflict
+    and nothing was written. Once no live session announces the job's
+    declaration any more and exactly one other declaration is live, Tron
+    applies that one without another `announce`.
     """
     status: Status
     job_id: Optional[UUID] = None
-    """The declared job."""
-
+    """The declared job.
+    
+    The declared job, unchanged.
+    """
     reason: Optional[JobDeclarationRefusal] = None
+    conflict: Optional[JobDeclarationConflict] = None
 
     @staticmethod
     def from_dict(obj: Any) -> 'JobDeclarationOutcome':
@@ -754,7 +842,8 @@ class JobDeclarationOutcome:
         status = Status(obj.get("status"))
         job_id = from_union([lambda x: UUID(x), from_none], obj.get("job_id"))
         reason = from_union([JobDeclarationRefusal, from_none], obj.get("reason"))
-        return JobDeclarationOutcome(status, job_id, reason)
+        conflict = from_union([JobDeclarationConflict.from_dict, from_none], obj.get("conflict"))
+        return JobDeclarationOutcome(status, job_id, reason, conflict)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -763,6 +852,8 @@ class JobDeclarationOutcome:
             result["job_id"] = from_union([lambda x: str(x), from_none], self.job_id)
         if self.reason is not None:
             result["reason"] = from_union([lambda x: to_enum(JobDeclarationRefusal, x), from_none], self.reason)
+        if self.conflict is not None:
+            result["conflict"] = from_union([lambda x: to_class(JobDeclarationConflict, x), from_none], self.conflict)
         return result
 
 
@@ -1493,6 +1584,12 @@ class HandlerScript:
     handler_key: str
     message: str
     outcome: HandlerOutcomeKind
+    declaration: Optional[JobDeclaration] = None
+    """The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+    `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+    without a declaration. Only sent to adapters registered with the `declarations`
+    capability.
+    """
 
     @staticmethod
     def from_dict(obj: Any) -> 'HandlerScript':
@@ -1501,7 +1598,8 @@ class HandlerScript:
         handler_key = from_str(obj.get("handler_key"))
         message = from_str(obj.get("message"))
         outcome = HandlerOutcomeKind(obj.get("outcome"))
-        return HandlerScript(delay_ms, handler_key, message, outcome)
+        declaration = from_union([JobDeclaration.from_dict, from_none], obj.get("declaration"))
+        return HandlerScript(delay_ms, handler_key, message, outcome, declaration)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -1509,6 +1607,8 @@ class HandlerScript:
         result["handler_key"] = from_str(self.handler_key)
         result["message"] = from_str(self.message)
         result["outcome"] = to_enum(HandlerOutcomeKind, self.outcome)
+        if self.declaration is not None:
+            result["declaration"] = from_union([lambda x: to_class(JobDeclaration, x), from_none], self.declaration)
         return result
 
 
@@ -1772,6 +1872,14 @@ def accepted_frame_to_dict(x: AcceptedFrame) -> Any:
     return to_class(AcceptedFrame, x)
 
 
+def adapter_capability_from_dict(s: Any) -> AdapterCapability:
+    return AdapterCapability(s)
+
+
+def adapter_capability_to_dict(x: AdapterCapability) -> Any:
+    return to_enum(AdapterCapability, x)
+
+
 def adapter_command_kind_from_dict(s: Any) -> AdapterCommandKind:
     return AdapterCommandKind(s)
 
@@ -1892,6 +2000,14 @@ def connected_event_to_dict(x: ConnectedEvent) -> Any:
     return to_class(ConnectedEvent, x)
 
 
+def declared_version_from_dict(s: Any) -> DeclaredVersion:
+    return DeclaredVersion.from_dict(s)
+
+
+def declared_version_to_dict(x: DeclaredVersion) -> Any:
+    return to_class(DeclaredVersion, x)
+
+
 def delivery_accepted_event_from_dict(s: Any) -> DeliveryAcceptedEvent:
     return DeliveryAcceptedEvent.from_dict(s)
 
@@ -1930,6 +2046,14 @@ def job_declaration_from_dict(s: Any) -> JobDeclaration:
 
 def job_declaration_to_dict(x: JobDeclaration) -> Any:
     return to_class(JobDeclaration, x)
+
+
+def job_declaration_conflict_from_dict(s: Any) -> JobDeclarationConflict:
+    return JobDeclarationConflict.from_dict(s)
+
+
+def job_declaration_conflict_to_dict(x: JobDeclarationConflict) -> Any:
+    return to_class(JobDeclarationConflict, x)
 
 
 def job_declaration_notifications_from_dict(s: Any) -> JobDeclarationNotifications:

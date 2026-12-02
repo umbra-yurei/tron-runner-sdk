@@ -137,6 +137,10 @@ export interface AdapterRegistration {
      */
     build?: string[];
     /**
+     * Optional SDK features this adapter supports. Omitted means none.
+     */
+    capabilities?: AdapterCapability[];
+    /**
      * Program and arguments, run from `cwd`.
      */
     command: string[];
@@ -149,6 +153,14 @@ export interface AdapterRegistration {
      */
     name: string;
 }
+
+/**
+ * An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+ * run only for adapters that declare it and are reported as skipped by capability for the
+ * rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
+ * in `announce.jobs` (`HandlerScript.declaration`).
+ */
+export type AdapterCapability = "declarations";
 
 /**
  * Optional, at most once per connection, after `authenticated`: declares
@@ -207,6 +219,11 @@ export interface RunnerAnnouncement {
  * identified by its owner, the authenticated worker key and `name`: runners
  * using another key declare their own copy. The job requires exactly the
  * worker key's labels, so it is not declared here.
+ *
+ * The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+ * `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+ * without a declaration. Only sent to adapters registered with the `declarations`
+ * capability.
  */
 export interface JobDeclaration {
     /**
@@ -383,15 +400,58 @@ export interface JobDeclarationResult {
  * The job already matched the declaration; nothing was written.
  *
  * The declaration was refused and no job was changed.
+ *
+ * The job keeps following another declaration of the same name that a
+ * live session of this worker key announces (typically the previous
+ * version during a rolling deploy); this one is recorded as a conflict
+ * and nothing was written. Once no live session announces the job's
+ * declaration any more and exactly one other declaration is live, Tron
+ * applies that one without another `announce`.
  */
 export interface JobDeclarationOutcome {
     /**
      * The declared job.
+     *
+     * The declared job, unchanged.
      */
-    job_id?: string;
-    status:  Status;
-    reason?: JobDeclarationRefusal;
+    job_id?:   string;
+    status:    Status;
+    reason?:   JobDeclarationRefusal;
+    conflict?: JobDeclarationConflict;
     [property: string]: any;
+}
+
+/**
+ * Two or more different declarations of one job name, announced at once by
+ * live sessions of one worker key. The job follows `pinned`; versions are
+ * reported to tell the sides apart and are never used to rank them.
+ */
+export interface JobDeclarationConflict {
+    /**
+     * Every other declaration a live session announces for the job, one
+     * entry per distinct hash and version pair, ordered by hash.
+     */
+    others: DeclaredVersion[];
+    pinned: DeclaredVersion;
+}
+
+/**
+ * One declaration of a job, identified by its hash, and the versions of a
+ * runner that announced it.
+ */
+export interface DeclaredVersion {
+    /**
+     * Hash of the whole declaration.
+     */
+    declaration_hash: string;
+    /**
+     * The announcing runner's `runner_version`, if it sent one.
+     */
+    runner_version?: null | string;
+    /**
+     * The announcing runner's `sdk_version`, if it sent one.
+     */
+    sdk_version?: null | string;
 }
 
 /**
@@ -416,7 +476,7 @@ export interface JobDeclarationOutcome {
  */
 export type JobDeclarationRefusal = "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
 
-export type Status = "applied" | "unchanged" | "refused";
+export type Status = "applied" | "unchanged" | "refused" | "conflict";
 
 export type AnnouncedFrameType = "announced";
 
@@ -763,10 +823,17 @@ export interface StartCommand {
  * hooks beyond its public API.
  */
 export interface HandlerScript {
-    delay_ms:    number;
-    handler_key: string;
-    message:     string;
-    outcome:     HandlerOutcomeKind;
+    /**
+     * The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+     * `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+     * without a declaration. Only sent to adapters registered with the `declarations`
+     * capability.
+     */
+    declaration?: JobDeclaration;
+    delay_ms:     number;
+    handler_key:  string;
+    message:      string;
+    outcome:      HandlerOutcomeKind;
 }
 
 /**
@@ -905,6 +972,14 @@ export class Convert {
         return JSON.stringify(uncast(value, r("AcceptedFrame")), null, 2);
     }
 
+    public static toAdapterCapability(json: string): AdapterCapability {
+        return cast(JSON.parse(json), r("AdapterCapability"));
+    }
+
+    public static adapterCapabilityToJson(value: AdapterCapability): string {
+        return JSON.stringify(uncast(value, r("AdapterCapability")), null, 2);
+    }
+
     public static toAdapterCommandKind(json: string): AdapterCommandKind {
         return cast(JSON.parse(json), r("AdapterCommandKind"));
     }
@@ -1025,6 +1100,14 @@ export class Convert {
         return JSON.stringify(uncast(value, r("ConnectedEvent")), null, 2);
     }
 
+    public static toDeclaredVersion(json: string): DeclaredVersion {
+        return cast(JSON.parse(json), r("DeclaredVersion"));
+    }
+
+    public static declaredVersionToJson(value: DeclaredVersion): string {
+        return JSON.stringify(uncast(value, r("DeclaredVersion")), null, 2);
+    }
+
     public static toDeliveryAcceptedEvent(json: string): DeliveryAcceptedEvent {
         return cast(JSON.parse(json), r("DeliveryAcceptedEvent"));
     }
@@ -1063,6 +1146,14 @@ export class Convert {
 
     public static jobDeclarationToJson(value: JobDeclaration): string {
         return JSON.stringify(uncast(value, r("JobDeclaration")), null, 2);
+    }
+
+    public static toJobDeclarationConflict(json: string): JobDeclarationConflict {
+        return cast(JSON.parse(json), r("JobDeclarationConflict"));
+    }
+
+    public static jobDeclarationConflictToJson(value: JobDeclarationConflict): string {
+        return JSON.stringify(uncast(value, r("JobDeclarationConflict")), null, 2);
     }
 
     public static toJobDeclarationNotifications(json: string): JobDeclarationNotifications {
@@ -1557,6 +1648,7 @@ const typeMap: any = {
     ], false),
     "AdapterRegistration": o([
         { json: "build", js: "build", typ: u(undefined, a("")) },
+        { json: "capabilities", js: "capabilities", typ: u(undefined, a(r("AdapterCapability"))) },
         { json: "command", js: "command", typ: a("") },
         { json: "cwd", js: "cwd", typ: "" },
         { json: "name", js: "name", typ: "" },
@@ -1629,7 +1721,17 @@ const typeMap: any = {
         { json: "job_id", js: "job_id", typ: u(undefined, "") },
         { json: "status", js: "status", typ: r("Status") },
         { json: "reason", js: "reason", typ: u(undefined, r("JobDeclarationRefusal")) },
+        { json: "conflict", js: "conflict", typ: u(undefined, r("JobDeclarationConflict")) },
     ], "any"),
+    "JobDeclarationConflict": o([
+        { json: "others", js: "others", typ: a(r("DeclaredVersion")) },
+        { json: "pinned", js: "pinned", typ: r("DeclaredVersion") },
+    ], false),
+    "DeclaredVersion": o([
+        { json: "declaration_hash", js: "declaration_hash", typ: "" },
+        { json: "runner_version", js: "runner_version", typ: u(undefined, u(null, "")) },
+        { json: "sdk_version", js: "sdk_version", typ: u(undefined, u(null, "")) },
+    ], false),
     "AuthenticateFrame": o([
         { json: "token", js: "token", typ: "" },
         { json: "type", js: "type", typ: r("AuthenticateFrameType") },
@@ -1740,6 +1842,7 @@ const typeMap: any = {
         { json: "type", js: "type", typ: r("StartCommandType") },
     ], false),
     "HandlerScript": o([
+        { json: "declaration", js: "declaration", typ: u(undefined, r("JobDeclaration")) },
         { json: "delay_ms", js: "delay_ms", typ: 0 },
         { json: "handler_key", js: "handler_key", typ: "" },
         { json: "message", js: "message", typ: "" },
@@ -1807,6 +1910,9 @@ const typeMap: any = {
         "stopped",
         "unknown_handler",
     ],
+    "AdapterCapability": [
+        "declarations",
+    ],
     "Mode": [
         "advanced_at_least",
         "advanced_at_most",
@@ -1852,6 +1958,7 @@ const typeMap: any = {
     ],
     "Status": [
         "applied",
+        "conflict",
         "refused",
         "unchanged",
     ],

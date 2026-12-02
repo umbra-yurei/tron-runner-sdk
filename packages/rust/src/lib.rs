@@ -36,6 +36,7 @@
 //! that installed its own, or that also has `aws-lc-rs` in its dependency tree. `ring` was chosen because it needs only
 //! a C compiler to build, where `aws-lc-rs` can need CMake or NASM on some platforms.
 
+mod declaration;
 mod endpoint;
 mod error;
 mod runner;
@@ -55,6 +56,7 @@ pub mod protocol;
 #[path = "generated/protocol_version.rs"]
 mod protocol_version;
 
+pub use declaration::{DeliveryMode, JobDeclaration, MissedRun, Retries, MAX_JOB_DECLARATIONS};
 pub use endpoint::Endpoint;
 pub use error::Error;
 pub use protocol_version::{PROTOCOL_DOCUMENT_VERSION, PROTOCOL_VERSION, RUNNER_CHANNEL_ADDRESS};

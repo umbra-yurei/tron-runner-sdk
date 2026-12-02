@@ -3296,6 +3296,103 @@
         ]
       }
     },
+    "/api/worker-api-keys/{key_id}": {
+      "patch": {
+        "tags": [],
+        "operationId": "updateWorkerApiKeySettings",
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "description": "Worker API key id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "x-cruma-org",
+            "in": "header",
+            "description": "The organization the caller is acting in. Omit it entirely for personal context. The caller must be an active member of the named organization: a non-member (or a service principal) is refused with 403, and a membership check that cannot be completed with 503.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/OrgId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerApiKeySettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Worker API key settings updated; revoked keys can be changed too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerApiKeyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "The caller is not an active member of the organization named by\nX-Cruma-Org, or is a service principal, which gets no organization access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The database is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Membership of the named organization could not be determined, so the\nrequest was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "zitadel_bearer": []
+          }
+        ]
+      }
+    },
     "/api/worker-api-keys/{key_id}/revoke": {
       "post": {
         "tags": [],
@@ -3902,6 +3999,34 @@
           "unavailable"
         ]
       },
+      "DeclaredVersion": {
+        "type": "object",
+        "description": "One declaration of a job, identified by its hash, and the versions of a\nrunner that announced it.",
+        "required": [
+          "declaration_hash"
+        ],
+        "properties": {
+          "declaration_hash": {
+            "type": "string",
+            "description": "Hash of the whole declaration."
+          },
+          "runner_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The announcing runner's `runner_version`, if it sent one."
+          },
+          "sdk_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The announcing runner's `sdk_version`, if it sent one."
+          }
+        },
+        "additionalProperties": false
+      },
       "DeliveryAttempt": {
         "type": "integer",
         "format": "int32",
@@ -4176,6 +4301,28 @@
         },
         "additionalProperties": false
       },
+      "JobDeclarationConflict": {
+        "type": "object",
+        "description": "Two or more different declarations of one job name, announced at once by\nlive sessions of one worker key. The job follows `pinned`; versions are\nreported to tell the sides apart and are never used to rank them.",
+        "required": [
+          "pinned",
+          "others"
+        ],
+        "properties": {
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeclaredVersion"
+            },
+            "description": "Every other declaration a live session announces for the job, one\nentry per distinct hash and version pair, ordered by hash."
+          },
+          "pinned": {
+            "$ref": "#/components/schemas/DeclaredVersion",
+            "description": "The declaration the job currently follows, with the versions of the\nrunner that last wrote it."
+          }
+        },
+        "additionalProperties": false
+      },
       "JobDeclarationNotifications": {
         "type": "object",
         "description": "The notification part of a job declaration: what to notify on, not who.",
@@ -4206,6 +4353,17 @@
         "type": "object",
         "description": "Where a code-managed job's declaration came from. Read-only.",
         "properties": {
+          "conflict": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobDeclarationConflict",
+                "description": "Present while live runners of the declaring worker key announce a\ndeclaration of this job other than `declaration_hash`, typically\nduring a rolling deploy. The job keeps following `declaration_hash`\nuntil no live runner announces it and exactly one other declaration\nremains; that one is then applied and the conflict clears."
+              }
+            ]
+          },
           "declaration_hash": {
             "type": [
               "string",
@@ -4220,6 +4378,14 @@
             ],
             "format": "date-time"
           },
+          "no_longer_declared_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the job was marked no longer declared: it stayed undeclared for\nthe whole grace period, and Tron paused it unless it was already\npaused. Cleared, with Tron's pause, when a live runner declares it\nagain. Tron never deletes the job."
+          },
           "runner_version": {
             "type": [
               "string",
@@ -4231,6 +4397,14 @@
               "string",
               "null"
             ]
+          },
+          "undeclared_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when no live runner of the declaring worker key declares this\njob. Present from the first scheduler tick that sees it undeclared\nuntil a live runner declares it again."
           },
           "worker_key_id": {
             "type": [
@@ -4302,6 +4476,32 @@
                 "type": "string",
                 "enum": [
                   "refused"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job keeps following another declaration of the same name that a\nlive session of this worker key announces (typically the previous\nversion during a rolling deploy); this one is recorded as a conflict\nand nothing was written. Once no live session announces the job's\ndeclaration any more and exactly one other declaration is live, Tron\napplies that one without another `announce`.",
+            "required": [
+              "job_id",
+              "conflict",
+              "status"
+            ],
+            "properties": {
+              "conflict": {
+                "$ref": "#/components/schemas/JobDeclarationConflict",
+                "description": "What the job follows and what else is announced."
+              },
+              "job_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The declared job, unchanged."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "conflict"
                 ]
               }
             }
@@ -4672,6 +4872,13 @@
         ],
         "description": "A job's PUT body: its own rule, or an opt-out of the owner default."
       },
+      "JobPauseOrigin": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "tron"
+        ]
+      },
       "JobRequest": {
         "type": "object",
         "description": "Full, typed configuration accepted when creating or replacing a job.",
@@ -4866,6 +5073,17 @@
           },
           "overlap_policy": {
             "$ref": "#/components/schemas/OverlapPolicy"
+          },
+          "paused_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobPauseOrigin",
+                "description": "Who paused the job, when it is paused: `tron` for a code-managed job\nno live runner declares any more (lifted when one declares it again),\n`owner` for the owner's own pause. A paused job gets no scheduled\nruns and has no `next_run_at`."
+              }
+            ]
           },
           "public_id": {
             "type": "string",
@@ -7799,6 +8017,10 @@
             "$ref": "#/components/schemas/RunnerLabelSet",
             "description": "The labels runners authenticated by this key may announce."
           },
+          "auto_prune_undeclared_jobs": {
+            "type": "boolean",
+            "description": "Delete this key's code-managed jobs once they are marked no longer\ndeclared, instead of leaving them paused. Off unless set."
+          },
           "name": {
             "type": "string",
             "description": "A label for the owner to recognise the worker by; not secret."
@@ -7813,11 +8035,16 @@
           "name",
           "status",
           "created_at",
-          "allowed_labels"
+          "allowed_labels",
+          "auto_prune_undeclared_jobs"
         ],
         "properties": {
           "allowed_labels": {
             "$ref": "#/components/schemas/RunnerLabelSet"
+          },
+          "auto_prune_undeclared_jobs": {
+            "type": "boolean",
+            "description": "Whether the scheduler deletes this key's code-managed jobs once they\nare marked no longer declared, instead of leaving them paused."
           },
           "created_at": {
             "type": "string",
@@ -7841,6 +8068,20 @@
             "$ref": "#/components/schemas/WorkerApiKeyStatus"
           }
         }
+      },
+      "WorkerApiKeySettingsRequest": {
+        "type": "object",
+        "description": "Body of `PATCH /api/worker-api-keys/{key_id}`: the key's changeable\nsettings.",
+        "required": [
+          "auto_prune_undeclared_jobs"
+        ],
+        "properties": {
+          "auto_prune_undeclared_jobs": {
+            "type": "boolean",
+            "description": "Delete this key's code-managed jobs once they are marked no longer\ndeclared (no live runner of the key declared them for the whole grace\nperiod), through the same delete an owner uses, instead of leaving\nthem paused. Turning it on prunes jobs already marked on the next\nscheduler tick."
+          }
+        },
+        "additionalProperties": false
       },
       "WorkerApiKeyStatus": {
         "type": "string",

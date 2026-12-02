@@ -193,6 +193,10 @@ pub struct AdapterRegistration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<Vec<String>>,
 
+    /// Optional SDK features this adapter supports. Omitted means none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<AdapterCapability>>,
+
     /// Program and arguments, run from `cwd`.
     pub command: Vec<String>,
 
@@ -201,6 +205,16 @@ pub struct AdapterRegistration {
 
     /// Name used by `--adapter` and in the report.
     pub name: String,
+}
+
+/// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+/// run only for adapters that declare it and are reported as skipped by capability for the
+/// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
+/// in `announce.jobs` (`HandlerScript.declaration`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdapterCapability {
+    Declarations,
 }
 
 /// Optional, at most once per connection, after `authenticated`: declares
@@ -268,6 +282,11 @@ pub struct RunnerAnnouncement {
 /// identified by its owner, the authenticated worker key and `name`: runners
 /// using another key declare their own copy. The job requires exactly the
 /// worker key's labels, so it is not declared here.
+///
+/// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+/// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+/// without a declaration. Only sent to adapters registered with the `declarations`
+/// capability.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobDeclaration {
     /// Cron expression with a seconds field, for example `0 30 5 * * *`.
@@ -502,9 +521,18 @@ pub struct JobDeclarationResult {
 /// The job already matched the declaration; nothing was written.
 ///
 /// The declaration was refused and no job was changed.
+///
+/// The job keeps following another declaration of the same name that a
+/// live session of this worker key announces (typically the previous
+/// version during a rolling deploy); this one is recorded as a conflict
+/// and nothing was written. Once no live session announces the job's
+/// declaration any more and exactly one other declaration is live, Tron
+/// applies that one without another `announce`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobDeclarationOutcome {
     /// The declared job.
+    ///
+    /// The declared job, unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_id: Option<String>,
 
@@ -513,6 +541,38 @@ pub struct JobDeclarationOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
 
     pub reason: Option<JobDeclarationRefusal>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub conflict: Option<JobDeclarationConflict>,
+}
+
+/// Two or more different declarations of one job name, announced at once by
+/// live sessions of one worker key. The job follows `pinned`; versions are
+/// reported to tell the sides apart and are never used to rank them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JobDeclarationConflict {
+    /// Every other declaration a live session announces for the job, one
+    /// entry per distinct hash and version pair, ordered by hash.
+    pub others: Vec<DeclaredVersion>,
+
+    pub pinned: DeclaredVersion,
+}
+
+/// One declaration of a job, identified by its hash, and the versions of a
+/// runner that announced it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeclaredVersion {
+    /// Hash of the whole declaration.
+    pub declaration_hash: String,
+
+    /// The announcing runner's `runner_version`, if it sent one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runner_version: Option<String>,
+
+    /// The announcing runner's `sdk_version`, if it sent one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sdk_version: Option<String>,
 }
 
 /// Why a job declaration was refused.
@@ -568,6 +628,8 @@ pub enum JobDeclarationRefusal {
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Applied,
+
+    Conflict,
 
     Refused,
 
@@ -1067,6 +1129,13 @@ pub struct StartCommand {
 /// hooks beyond its public API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandlerScript {
+    /// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+    /// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+    /// without a declaration. Only sent to adapters registered with the `declarations`
+    /// capability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<JobDeclaration>,
+
     pub delay_ms: i64,
 
     pub handler_key: String,

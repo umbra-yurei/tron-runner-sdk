@@ -139,6 +139,13 @@ namespace Cruma.Tron.Runner.Generated
         public List<string> Build { get; set; }
 
         /// <summary>
+        /// Optional SDK features this adapter supports. Omitted means none.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("capabilities")]
+        public List<AdapterCapabilityElement> Capabilities { get; set; }
+
+        /// <summary>
         /// Program and arguments, run from `cwd`.
         /// </summary>
         [JsonPropertyName("command")]
@@ -236,6 +243,11 @@ namespace Cruma.Tron.Runner.Generated
     /// identified by its owner, the authenticated worker key and `name`: runners
     /// using another key declare their own copy. The job requires exactly the
     /// worker key's labels, so it is not declared here.
+    ///
+    /// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+    /// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+    /// without a declaration. Only sent to adapters registered with the `declarations`
+    /// capability.
     /// </summary>
     public partial class JobDeclaration
     {
@@ -468,11 +480,20 @@ namespace Cruma.Tron.Runner.Generated
     /// The job already matched the declaration; nothing was written.
     ///
     /// The declaration was refused and no job was changed.
+    ///
+    /// The job keeps following another declaration of the same name that a
+    /// live session of this worker key announces (typically the previous
+    /// version during a rolling deploy); this one is recorded as a conflict
+    /// and nothing was written. Once no live session announces the job's
+    /// declaration any more and exactly one other declaration is live, Tron
+    /// applies that one without another `announce`.
     /// </summary>
     public partial class JobDeclarationOutcome
     {
         /// <summary>
         /// The declared job.
+        ///
+        /// The declared job, unchanged.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         [JsonPropertyName("job_id")]
@@ -484,6 +505,53 @@ namespace Cruma.Tron.Runner.Generated
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         [JsonPropertyName("reason")]
         public JobDeclarationRefusalEnum? Reason { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("conflict")]
+        public JobDeclarationConflict Conflict { get; set; }
+    }
+
+    /// <summary>
+    /// Two or more different declarations of one job name, announced at once by
+    /// live sessions of one worker key. The job follows `pinned`; versions are
+    /// reported to tell the sides apart and are never used to rank them.
+    /// </summary>
+    public partial class JobDeclarationConflict
+    {
+        /// <summary>
+        /// Every other declaration a live session announces for the job, one
+        /// entry per distinct hash and version pair, ordered by hash.
+        /// </summary>
+        [JsonPropertyName("others")]
+        public List<DeclaredVersion> Others { get; set; }
+
+        [JsonPropertyName("pinned")]
+        public DeclaredVersion Pinned { get; set; }
+    }
+
+    /// <summary>
+    /// One declaration of a job, identified by its hash, and the versions of a
+    /// runner that announced it.
+    /// </summary>
+    public partial class DeclaredVersion
+    {
+        /// <summary>
+        /// Hash of the whole declaration.
+        /// </summary>
+        [JsonPropertyName("declaration_hash")]
+        public string DeclarationHash { get; set; }
+
+        /// <summary>
+        /// The announcing runner's `runner_version`, if it sent one.
+        /// </summary>
+        [JsonPropertyName("runner_version")]
+        public string RunnerVersion { get; set; }
+
+        /// <summary>
+        /// The announcing runner's `sdk_version`, if it sent one.
+        /// </summary>
+        [JsonPropertyName("sdk_version")]
+        public string SdkVersion { get; set; }
     }
 
     /// <summary>
@@ -875,6 +943,16 @@ namespace Cruma.Tron.Runner.Generated
     /// </summary>
     public partial class HandlerScript
     {
+        /// <summary>
+        /// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+        /// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+        /// without a declaration. Only sent to adapters registered with the `declarations`
+        /// capability.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("declaration")]
+        public JobDeclaration Declaration { get; set; }
+
         [JsonPropertyName("delay_ms")]
         public long DelayMs { get; set; }
 
@@ -1019,6 +1097,14 @@ namespace Cruma.Tron.Runner.Generated
     /// </summary>
     public enum AdapterEventKindEnum { AcceptRefused, ConnectFailed, Connected, DeliveryAccepted, Error, HandlerInvoked, Pending, Ready, ReportRecorded, ReportRejected, Stopped, UnknownHandler };
 
+    /// <summary>
+    /// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+    /// run only for adapters that declare it and are reported as skipped by capability for the
+    /// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
+    /// in `announce.jobs` (`HandlerScript.declaration`).
+    /// </summary>
+    public enum AdapterCapabilityElement { Declarations };
+
     public enum Mode { AdvancedAtLeast, AdvancedAtMost, EveryConnected, OneRunner };
 
     public enum Policy { DeferredUntilRunner, Skip };
@@ -1058,7 +1144,7 @@ namespace Cruma.Tron.Runner.Generated
     /// </summary>
     public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone };
 
-    public enum Status { Applied, Refused, Unchanged };
+    public enum Status { Applied, Conflict, Refused, Unchanged };
 
     public enum AnnouncedFrameType { Announced };
 
@@ -1185,6 +1271,11 @@ namespace Cruma.Tron.Runner.Generated
         public static AcceptedFrame FromJson(string json) => JsonSerializer.Deserialize<AcceptedFrame>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
+    public class AdapterCapability
+    {
+        public static AdapterCapabilityElement FromJson(string json) => JsonSerializer.Deserialize<AdapterCapabilityElement>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
     public class AdapterCommandKind
     {
         public static AdapterCommandKindEnum FromJson(string json) => JsonSerializer.Deserialize<AdapterCommandKindEnum>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1260,6 +1351,11 @@ namespace Cruma.Tron.Runner.Generated
         public static ConnectedEvent FromJson(string json) => JsonSerializer.Deserialize<ConnectedEvent>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
+    public partial class DeclaredVersion
+    {
+        public static DeclaredVersion FromJson(string json) => JsonSerializer.Deserialize<DeclaredVersion>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
     public partial class DeliveryAcceptedEvent
     {
         public static DeliveryAcceptedEvent FromJson(string json) => JsonSerializer.Deserialize<DeliveryAcceptedEvent>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1283,6 +1379,11 @@ namespace Cruma.Tron.Runner.Generated
     public partial class JobDeclaration
     {
         public static JobDeclaration FromJson(string json) => JsonSerializer.Deserialize<JobDeclaration>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class JobDeclarationConflict
+    {
+        public static JobDeclarationConflict FromJson(string json) => JsonSerializer.Deserialize<JobDeclarationConflict>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
     public partial class JobDeclarationNotifications
@@ -1482,6 +1583,7 @@ namespace Cruma.Tron.Runner.Generated
         public static string ToJson(this AcceptRefusedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AcceptRefusedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AcceptedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this AdapterCapabilityElement self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AdapterCommandKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AdapterCommandTag self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AdapterErrorEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1497,11 +1599,13 @@ namespace Cruma.Tron.Runner.Generated
         public static string ToJson(this ConnectFailedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ConnectFailureEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ConnectedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this DeclaredVersion self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this DeliveryAcceptedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerInvokedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerOutcomeKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerScript self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this JobDeclaration self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this JobDeclarationConflict self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this JobDeclarationNotifications self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this JobDeclarationOutcome self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this JobDeclarationRefusalEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1553,6 +1657,7 @@ namespace Cruma.Tron.Runner.Generated
                 AcceptRefusalEnumConverter.Singleton,
                 AcceptRefusedEventTypeConverter.Singleton,
                 AcceptedFrameTypeConverter.Singleton,
+                AdapterCapabilityElementConverter.Singleton,
                 AdapterCommandKindEnumConverter.Singleton,
                 AdapterErrorEventTypeConverter.Singleton,
                 AdapterEventKindEnumConverter.Singleton,
@@ -1718,6 +1823,33 @@ namespace Cruma.Tron.Runner.Generated
         }
 
         public static readonly AcceptedFrameTypeConverter Singleton = new AcceptedFrameTypeConverter();
+    }
+
+    internal class AdapterCapabilityElementConverter : JsonConverter<AdapterCapabilityElement>
+    {
+        public override bool CanConvert(Type t) => t == typeof(AdapterCapabilityElement);
+
+        public override AdapterCapabilityElement Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            if (value == "declarations")
+            {
+                return AdapterCapabilityElement.Declarations;
+            }
+            throw new Exception("Cannot unmarshal type AdapterCapabilityElement");
+        }
+
+        public override void Write(Utf8JsonWriter writer, AdapterCapabilityElement value, JsonSerializerOptions options)
+        {
+            if (value == AdapterCapabilityElement.Declarations)
+            {
+                JsonSerializer.Serialize(writer, "declarations", options);
+                return;
+            }
+            throw new Exception("Cannot marshal type AdapterCapabilityElement");
+        }
+
+        public static readonly AdapterCapabilityElementConverter Singleton = new AdapterCapabilityElementConverter();
     }
 
     internal class AdapterCommandKindEnumConverter : JsonConverter<AdapterCommandKindEnum>
@@ -2209,6 +2341,8 @@ namespace Cruma.Tron.Runner.Generated
             {
                 case "applied":
                     return Status.Applied;
+                case "conflict":
+                    return Status.Conflict;
                 case "refused":
                     return Status.Refused;
                 case "unchanged":
@@ -2223,6 +2357,9 @@ namespace Cruma.Tron.Runner.Generated
             {
                 case Status.Applied:
                     JsonSerializer.Serialize(writer, "applied", options);
+                    return;
+                case Status.Conflict:
+                    JsonSerializer.Serialize(writer, "conflict", options);
                     return;
                 case Status.Refused:
                     JsonSerializer.Serialize(writer, "refused", options);

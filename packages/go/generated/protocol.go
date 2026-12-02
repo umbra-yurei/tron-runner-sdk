@@ -55,6 +55,16 @@ func (r *AcceptedFrame) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
+func UnmarshalAdapterCapability(data []byte) (AdapterCapability, error) {
+	var r AdapterCapability
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *AdapterCapability) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
 func UnmarshalAdapterCommandKind(data []byte) (AdapterCommandKind, error) {
 	var r AdapterCommandKind
 	err := json.Unmarshal(data, &r)
@@ -205,6 +215,16 @@ func (r *ConnectedEvent) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
+func UnmarshalDeclaredVersion(data []byte) (DeclaredVersion, error) {
+	var r DeclaredVersion
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *DeclaredVersion) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
 func UnmarshalDeliveryAcceptedEvent(data []byte) (DeliveryAcceptedEvent, error) {
 	var r DeliveryAcceptedEvent
 	err := json.Unmarshal(data, &r)
@@ -252,6 +272,16 @@ func UnmarshalJobDeclaration(data []byte) (JobDeclaration, error) {
 }
 
 func (r *JobDeclaration) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalJobDeclarationConflict(data []byte) (JobDeclarationConflict, error) {
+	var r JobDeclarationConflict
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *JobDeclarationConflict) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
@@ -696,16 +726,18 @@ type AdapterRegistry struct {
 
 // One SDK adapter the conformance runner can drive.
 type AdapterRegistration struct {
-	// Optional program and arguments, run once from `cwd` before the adapter is first launched.         
-	// A compiled SDK builds its adapter here so `command` runs the binary itself: a wrapper             
-	// such as `go run` would leave an orphan child behind when the harness kills the adapter.           
-	Build                                                                                       []string `json:"build,omitempty"`
-	// Program and arguments, run from `cwd`.                                                            
-	Command                                                                                     []string `json:"command"`
-	// Working directory, relative to the repository root.                                               
-	Cwd                                                                                         string   `json:"cwd"`
-	// Name used by `--adapter` and in the report.                                                       
-	Name                                                                                        string   `json:"name"`
+	// Optional program and arguments, run once from `cwd` before the adapter is first launched.                    
+	// A compiled SDK builds its adapter here so `command` runs the binary itself: a wrapper                        
+	// such as `go run` would leave an orphan child behind when the harness kills the adapter.                      
+	Build                                                                                       []string            `json:"build,omitempty"`
+	// Optional SDK features this adapter supports. Omitted means none.                                             
+	Capabilities                                                                                []AdapterCapability `json:"capabilities,omitempty"`
+	// Program and arguments, run from `cwd`.                                                                       
+	Command                                                                                     []string            `json:"command"`
+	// Working directory, relative to the repository root.                                                          
+	Cwd                                                                                         string              `json:"cwd"`
+	// Name used by `--adapter` and in the report.                                                                  
+	Name                                                                                        string              `json:"name"`
 }
 
 // Optional, at most once per connection, after `authenticated`: declares
@@ -747,6 +779,11 @@ type RunnerAnnouncement struct {
 // identified by its owner, the authenticated worker key and `name`: runners
 // using another key declare their own copy. The job requires exactly the
 // worker key's labels, so it is not declared here.
+//
+// The job the SDK declares beside this handler, passed to the SDK's declaration option; its
+// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
+// without a declaration. Only sent to adapters registered with the `declarations`
+// capability.
 type JobDeclaration struct {
 	// Cron expression with a seconds field, for example `0 30 5 * * *`.                                  
 	Cron                                                                     string                       `json:"cron"`
@@ -850,11 +887,42 @@ type JobDeclarationResult struct {
 // The job already matched the declaration; nothing was written.
 //
 // The declaration was refused and no job was changed.
+//
+// The job keeps following another declaration of the same name that a
+// live session of this worker key announces (typically the previous
+// version during a rolling deploy); this one is recorded as a conflict
+// and nothing was written. Once no live session announces the job's
+// declaration any more and exactly one other declaration is live, Tron
+// applies that one without another `announce`.
 type JobDeclarationOutcome struct {
-	// The declared job.                       
-	JobID               *string                `json:"job_id,omitempty"`
-	Status              Status                 `json:"status"`
-	Reason              *JobDeclarationRefusal `json:"reason,omitempty"`
+	// The declared job.                                   
+	//                                                     
+	// The declared job, unchanged.                        
+	JobID                          *string                 `json:"job_id,omitempty"`
+	Status                         Status                  `json:"status"`
+	Reason                         *JobDeclarationRefusal  `json:"reason,omitempty"`
+	Conflict                       *JobDeclarationConflict `json:"conflict,omitempty"`
+}
+
+// Two or more different declarations of one job name, announced at once by
+// live sessions of one worker key. The job follows `pinned`; versions are
+// reported to tell the sides apart and are never used to rank them.
+type JobDeclarationConflict struct {
+	// Every other declaration a live session announces for the job, one                  
+	// entry per distinct hash and version pair, ordered by hash.                         
+	Others                                                              []DeclaredVersion `json:"others"`
+	Pinned                                                              DeclaredVersion   `json:"pinned"`
+}
+
+// One declaration of a job, identified by its hash, and the versions of a
+// runner that announced it.
+type DeclaredVersion struct {
+	// Hash of the whole declaration.                                   
+	DeclarationHash                                             string  `json:"declaration_hash"`
+	// The announcing runner's `runner_version`, if it sent one.        
+	RunnerVersion                                               *string `json:"runner_version,omitempty"`
+	// The announcing runner's `sdk_version`, if it sent one.           
+	SDKVersion                                                  *string `json:"sdk_version,omitempty"`
 }
 
 // Must be the first frame on a new connection. Anything else, or no
@@ -1046,10 +1114,15 @@ type StartCommand struct {
 // carrying `message`; the harness scripts handlers this way so no SDK has to expose test
 // hooks beyond its public API.
 type HandlerScript struct {
-	DelayMS    int64              `json:"delay_ms"`
-	HandlerKey string             `json:"handler_key"`
-	Message    string             `json:"message"`
-	Outcome    HandlerOutcomeKind `json:"outcome"`
+	// The job the SDK declares beside this handler, passed to the SDK's declaration option; its                   
+	// `handler_key` equals this script's `handler_key`. Omitted means the handler is registered                   
+	// without a declaration. Only sent to adapters registered with the `declarations`                             
+	// capability.                                                                                                 
+	Declaration                                                                                 *JobDeclaration    `json:"declaration,omitempty"`
+	DelayMS                                                                                     int64              `json:"delay_ms"`
+	HandlerKey                                                                                  string             `json:"handler_key"`
+	Message                                                                                     string             `json:"message"`
+	Outcome                                                                                     HandlerOutcomeKind `json:"outcome"`
 }
 
 // Delivery-secret persistence for one adapter process.
@@ -1169,6 +1242,16 @@ const (
 	AdapterEventKindUnknownHandler   AdapterEventKind = "unknown_handler"
 )
 
+// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
+// run only for adapters that declare it and are reported as skipped by capability for the
+// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
+// in `announce.jobs` (`HandlerScript.declaration`).
+type AdapterCapability string
+
+const (
+	Declarations AdapterCapability = "declarations"
+)
+
 type Mode string
 
 const (
@@ -1259,6 +1342,7 @@ type Status string
 
 const (
 	Applied   Status = "applied"
+	Conflict  Status = "conflict"
 	Refused   Status = "refused"
 	Unchanged Status = "unchanged"
 )

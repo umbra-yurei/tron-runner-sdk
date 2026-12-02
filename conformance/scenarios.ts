@@ -1,12 +1,23 @@
 // The conformance cases every SDK adapter must pass. Each runs against a real Tron
 // (Postgres + the real runner WebSocket) as its own dev user. None of them tests
 // Tron's capacity-aware dispatch.
-import { handler, ScenarioContext } from "./context.ts";
+import { declared, handler, ScenarioContext } from "./context.ts";
 import type { DeliveryState } from "./tron-client.ts";
+import type { AdapterCapability, JobDeclaration } from "../packages/typescript/src/generated/protocol.ts";
 import { PROTOCOL_VERSION } from "../packages/typescript/src/generated/protocol-version.ts";
 
 export interface Scenario {
   name: string;
+  /**
+   * The adapter capability this scenario needs. It runs only for adapters whose registration declares it and is
+   * reported as skipped by capability for the rest.
+   */
+  requires?: AdapterCapability;
+  /**
+   * Runs only against a Tron that does not support this capability, and is reported as skipped by capability against one
+   * that does. Without it, a scenario that `requires` a capability also needs the Tron under test to support it.
+   */
+  serverLacks?: AdapterCapability;
   run(context: ScenarioContext): Promise<void>;
 }
 
@@ -24,6 +35,53 @@ const UNREACHABLE_URL = "ws://127.0.0.1:1/";
 const PROD_LABEL = "env=prod";
 const TEST_LABEL = "env=test";
 const LABELLED_HANDLER_KEY = "labelled-handler";
+const DECLARED_HANDLER_KEY = "declared-handler";
+const DECLARED_JOB_NAME = "declared-nightly";
+const DECLARED_MESSAGE = "declared ok";
+const DECLARED_CRON = "0 30 5 * * *";
+const DECLARED_TIME_ZONE = "Europe/Stockholm";
+const DECLARED_DELIVERY_TIMEOUT_SECONDS = 30;
+const DECLARED_LATENESS_THRESHOLD_SECONDS = 600;
+const REFUSED_HANDLER_KEY = "refused-declaration-handler";
+const REFUSED_JOB_NAME = "refused-declaration";
+const REFUSED_CRON = "not a cron";
+const SERVED_HANDLER_KEY = "served-declaration-handler";
+const SERVED_JOB_NAME = "served-declaration";
+const SERVED_MESSAGE = "served ok";
+const HAND_JOB_NAME = "hand-made job for the refused handler";
+const HAND_MESSAGE = "hand job ok";
+const FALLBACK_HANDLER_KEY = "fallback-declaration-handler";
+const FALLBACK_JOB_NAME = "fallback-declaration";
+const FALLBACK_MESSAGE = "served without declarations";
+const DECLARATION_WAIT_MS = 15_000;
+
+function declaration(name: string, handlerKey: string, cron: string): JobDeclaration {
+  return {
+    name,
+    handler_key: handlerKey,
+    cron,
+    time_zone: DECLARED_TIME_ZONE,
+    overlap_policy: "skip",
+    notifications: { events: ["failed"] },
+    retry_policy: {
+      max_attempts: 3,
+      backoff: "exponential",
+      backoff_seconds: 5,
+      max_backoff_seconds: 60,
+      on_err: true,
+      on_accept_timeout: false,
+      on_disconnect: false,
+      on_network_error: false,
+      on_timeout: false,
+      on_retryable_status: false,
+      on_interrupted: false,
+      record_response_excerpt: false,
+      response_excerpt_max_bytes: 512,
+    },
+    delivery_timeout_seconds: DECLARED_DELIVERY_TIMEOUT_SECONDS,
+    lateness_threshold_seconds: DECLARED_LATENESS_THRESHOLD_SECONDS,
+  };
+}
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
@@ -322,6 +380,72 @@ export const scenarios: Scenario[] = [
       await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
       const finished = await user.waitForRun(jobId, run.id, ["succeeded"], RUN_TIMEOUT_MS);
       checkEqual(finished.deliveries[0]?.outcome_message, "no labels needed", "the recorded message");
+    },
+  },
+  {
+    name: "creates a declared job as code-managed and runs it on a trigger",
+    requires: "declarations",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("declares"),
+        handlers: [declared(handler(DECLARED_HANDLER_KEY, "reply_ok", DECLARED_MESSAGE), declaration(DECLARED_JOB_NAME, DECLARED_HANDLER_KEY, DECLARED_CRON))],
+      });
+      const job = await user.waitForJob(DECLARED_JOB_NAME, DECLARATION_WAIT_MS);
+      checkEqual(job.managed_by, "code", "the declared job's manager");
+      checkEqual(job.schedule.kind === "cron" ? job.schedule.expression : undefined, DECLARED_CRON, "the declared job's cron");
+      checkEqual(job.time_zone, DECLARED_TIME_ZONE, "the declared job's time zone");
+      const run = await user.triggerRun(job.id);
+      await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      await adapter.expect("report_recorded");
+      const finished = await user.waitForRun(job.id, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.deliveries[0]?.outcome, "ok", "the declared run's recorded outcome");
+      checkEqual(finished.deliveries[0]?.outcome_message, DECLARED_MESSAGE, "the declared run's recorded message");
+    },
+  },
+  {
+    name: "a refused declaration leaves the runner's other handlers and declarations working",
+    requires: "declarations",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("declares-one-bad"),
+        handlers: [
+          declared(handler(REFUSED_HANDLER_KEY, "reply_ok", HAND_MESSAGE), declaration(REFUSED_JOB_NAME, REFUSED_HANDLER_KEY, REFUSED_CRON)),
+          declared(handler(SERVED_HANDLER_KEY, "reply_ok", SERVED_MESSAGE), declaration(SERVED_JOB_NAME, SERVED_HANDLER_KEY, DECLARED_CRON)),
+        ],
+      });
+      const served = await user.waitForJob(SERVED_JOB_NAME, DECLARATION_WAIT_MS);
+      checkEqual(served.managed_by, "code", "the valid declaration's manager");
+      const servedRun = await user.triggerRun(served.id);
+      await adapter.expect("handler_invoked", (event) => event.run_id === servedRun.id);
+      const servedDone = await user.waitForRun(served.id, servedRun.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(servedDone.deliveries[0]?.outcome_message, SERVED_MESSAGE, "the valid declaration's recorded message");
+      checkEqual((await user.findJobsByName(REFUSED_JOB_NAME)).length, 0, "jobs created from the refused declaration");
+      // The refused declaration's handler is still announced and served: a job made by hand for its key runs.
+      const handJob = await user.createRunnerJob({ name: HAND_JOB_NAME, handlerKey: REFUSED_HANDLER_KEY });
+      const handRun = await user.triggerRun(handJob);
+      await adapter.expect("handler_invoked", (event) => event.run_id === handRun.id);
+      const handDone = await user.waitForRun(handJob, handRun.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(handDone.deliveries[0]?.outcome_message, HAND_MESSAGE, "the refused declaration's handler's recorded message");
+    },
+  },
+  {
+    name: "a runner declaring jobs connects to a Tron without declaration support and still serves its handlers",
+    requires: "declarations",
+    serverLacks: "declarations",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("declares-on-old-tron"),
+        handlers: [declared(handler(FALLBACK_HANDLER_KEY, "reply_ok", FALLBACK_MESSAGE), declaration(FALLBACK_JOB_NAME, FALLBACK_HANDLER_KEY, DECLARED_CRON))],
+      });
+      const job = await user.createRunnerJob({ name: HAND_JOB_NAME, handlerKey: FALLBACK_HANDLER_KEY });
+      const run = await user.triggerRun(job);
+      await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      const done = await user.waitForRun(job, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(done.deliveries[0]?.outcome_message, FALLBACK_MESSAGE, "the declaring runner's recorded message");
+      checkEqual((await user.findJobsByName(FALLBACK_JOB_NAME)).length, 0, "jobs created from a declaration Tron cannot read");
     },
   },
 ];

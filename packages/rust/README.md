@@ -61,6 +61,51 @@ with `Job::handler_key` set from the frame. A delivery whose key has no register
 as `Event::Error(Error::UnknownHandler { delivery_id, handler_key })`. Routing by key needs a Tron whose `work` frames
 carry the key.
 
+### Declaring a job beside its handler
+
+Register a handler with `on_job` instead of `on` to also declare the scheduled job that runs it. The runner sends the
+declaration in its announcement on every connection, and Tron creates the job (or brings it back in line with the
+declaration) as a job managed by code: its declared fields are locked in Tron's UI.
+
+```rust
+use cruma_tron_runner::{
+    protocol::{NotificationEvent, OverlapPolicy, RetryBackoff},
+    DeliveryMode, Endpoint, FileSecretStore, JobDeclaration, MissedRun, Retries, Runner,
+};
+
+let endpoint = Endpoint::from_base_url(&std::env::var("TRON_URL")?)?;
+let nightly = JobDeclaration::new("nightly-report", "0 30 5 * * *") // cron with a seconds field
+    .time_zone("Europe/Stockholm")
+    .overlap_policy(OverlapPolicy::Skip)
+    .retry_policy(Retries::new(3, RetryBackoff::Exponential, 30, 600).on_err())
+    .missed_run(MissedRun::DeferredUntilRunner { limit: 1 })
+    .delivery_mode(DeliveryMode::OneRunner)
+    .delivery_timeout_seconds(30)
+    .lateness_threshold_seconds(600)
+    .notifications([NotificationEvent::Failed, NotificationEvent::Missed], None);
+let runner = Runner::builder(endpoint, std::env::var("TRON_WORKER_KEY")?)
+    .secret_store(FileSecretStore::new(std::env::var("TRON_SECRET_DIR")?)?)
+    .on_job("send-report", nightly, |job| async move { Ok(format!("sent the report for {}", job.job_name)) })
+    .on("ad-hoc", |_| async { Ok("ran".to_owned()) }) // a handler without a declaration, exactly as before
+    .connect()
+    .await?;
+```
+
+Every setting left out takes Tron's default for a declared job. Who is notified is set on the job in Tron, never in the
+declaration. A runner may declare at most `MAX_JOB_DECLARATIONS` jobs; more is `Error::Configuration` from `connect()`.
+
+Tron answers each declaration separately, after every `Event::Connected`, as `Event::JobDeclared` carrying the generated
+`JobDeclarationResult`: `applied`, `unchanged`, `refused` with a typed `JobDeclarationRefusal` reason (an invalid cron or
+time zone, a setting out of range, a name declared twice, …), or `conflict` when another live runner declares the same
+job differently. Each answer is also logged, a refusal or conflict at `warn` with its reason. A refused declaration
+changes no job and never stops the runner: its handler and every other handler and declaration keep working.
+
+Against a Tron that does not take declarations, the runner announces its handlers without them, logs
+`declarations not supported by this server` once at `warn`, and emits `Event::DeclarationsUnsupported` once; every handler
+is still served.
+
+`Event` gains new kinds over time, so a `match` on it needs a wildcard arm.
+
 ## Development
 
 The files under `src/generated/` are emitted from the repository's `protocol/asyncapi.json` by `npm run generate`; do not

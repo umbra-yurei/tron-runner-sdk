@@ -4,14 +4,15 @@
 use async_trait::async_trait;
 use cruma_tron_runner::{
     protocol::{
-        AcceptRefusedEvent, AcceptRefusedEventType, AdapterCommandKind, AdapterCommandTag, AdapterErrorEvent, AdapterErrorEventType,
+        self, AcceptRefusedEvent, AcceptRefusedEventType, AdapterCommandKind, AdapterCommandTag, AdapterErrorEvent, AdapterErrorEventType,
         ConnectFailedEvent, ConnectFailedEventType, ConnectFailure, ConnectedEvent, ConnectedEventType, DeliveryAcceptedEvent,
-        DeliveryAcceptedEventType, HandlerInvokedEvent, HandlerInvokedEventType, HandlerOutcomeKind, ListPendingCommand, PendingEvent,
-        PendingEventType, ReadyEvent, ReadyEventType, ReportPendingCommand, ReportRecordedEvent, ReportRecordedEventType,
-        ReportRejectedEvent, ReportRejectedEventType, SecretStoreKind, StartCommand, StoppedEvent, StoppedEventType, UnknownHandlerEvent,
-        UnknownHandlerEventType,
+        DeliveryAcceptedEventType, HandlerInvokedEvent, HandlerInvokedEventType, HandlerOutcomeKind, ListPendingCommand, Mode,
+        PendingEvent, PendingEventType, Policy, ReadyEvent, ReadyEventType, ReportPendingCommand, ReportRecordedEvent,
+        ReportRecordedEventType, ReportRejectedEvent, ReportRejectedEventType, SecretStoreKind, StartCommand, StoppedEvent,
+        StoppedEventType, UnknownHandlerEvent, UnknownHandlerEventType,
     },
-    Endpoint, Error, Event, FileSecretStore, Runner, SecretStore, SecretStoreError, SDK_VERSION, SUPPORTED_PROTOCOL,
+    DeliveryMode, Endpoint, Error, Event, FileSecretStore, JobDeclaration, MissedRun, Retries, Runner, SecretStore, SecretStoreError,
+    SDK_VERSION, SUPPORTED_PROTOCOL,
 };
 use rustls_pki_types::{pem::PemObject, CertificateDer};
 use serde::Serialize;
@@ -104,6 +105,9 @@ fn on_event(event: Event) {
             unknown_handler_event_type: UnknownHandlerEventType::UnknownHandler,
         }),
         Event::Error(error) => fail(error),
+        // Declaration results are the SDK's own log lines; the harness checks their effect on Tron's jobs.
+        Event::JobDeclared(_) | Event::DeclarationsUnsupported => {}
+        _ => {}
     }
 }
 
@@ -116,6 +120,79 @@ fn trusted_roots() -> Result<Vec<CertificateDer<'static>>, String> {
         .map_err(|error| format!("cannot read SSL_CERT_FILE {file:?}: {error}"))?
         .collect::<Result<_, _>>()
         .map_err(|error| format!("cannot parse SSL_CERT_FILE {file:?}: {error}"))
+}
+
+/// A count or number of seconds from the harness, which the SDK's builder takes as `u32`.
+fn whole(value: i64, what: &str) -> Result<u32, ()> {
+    u32::try_from(value).map_err(|_| fail(format!("{what} {value} does not fit the SDK's u32")))
+}
+
+/// The harness's wire declaration, rebuilt through the SDK's public `JobDeclaration` builder.
+fn declaration(wire: protocol::JobDeclaration) -> Result<JobDeclaration, ()> {
+    let mut declaration = JobDeclaration::new(wire.name, wire.cron);
+    if let Some(time_zone) = wire.time_zone {
+        declaration = declaration.time_zone(time_zone);
+    }
+    if let Some(policy) = wire.overlap_policy {
+        declaration = declaration.overlap_policy(policy);
+    }
+    if let Some(policy) = wire.retry_policy {
+        let mut retries = Retries::new(
+            whole(policy.max_attempts, "max_attempts")?,
+            policy.backoff,
+            whole(policy.backoff_seconds, "backoff_seconds")?,
+            whole(policy.max_backoff_seconds, "max_backoff_seconds")?,
+        );
+        if policy.on_err {
+            retries = retries.on_err();
+        }
+        if policy.on_accept_timeout {
+            retries = retries.on_accept_timeout();
+        }
+        if policy.on_disconnect {
+            retries = retries.on_disconnect();
+        }
+        declaration = declaration.retry_policy(retries);
+    }
+    if let Some(missed) = wire.missed_run {
+        declaration = declaration.missed_run(match missed.policy {
+            Policy::Skip => MissedRun::Skip,
+            Policy::DeferredUntilRunner => MissedRun::DeferredUntilRunner {
+                limit: whole(missed.limit.unwrap_or(0), "missed_run.limit")?,
+            },
+        });
+    }
+    if let Some(delivery) = wire.delivery_mode {
+        let count = || whole(delivery.count.unwrap_or(0), "delivery_mode.count");
+        declaration = declaration.delivery_mode(match delivery.mode {
+            Mode::OneRunner => DeliveryMode::OneRunner,
+            Mode::EveryConnected => DeliveryMode::EveryConnected {
+                minimum_success_count: delivery
+                    .minimum_success_count
+                    .map(|n| whole(n, "minimum_success_count"))
+                    .transpose()?,
+            },
+            Mode::AdvancedAtMost => DeliveryMode::AdvancedAtMost { count: count()? },
+            Mode::AdvancedAtLeast => DeliveryMode::AdvancedAtLeast { count: count()? },
+        });
+    }
+    if let Some(seconds) = wire.delivery_timeout_seconds {
+        declaration = declaration.delivery_timeout_seconds(whole(seconds, "delivery_timeout_seconds")?);
+    }
+    if let Some(seconds) = wire.lateness_threshold_seconds {
+        declaration = declaration.lateness_threshold_seconds(whole(seconds, "lateness_threshold_seconds")?);
+    }
+    if let Some(seconds) = wire.miss_grace_seconds {
+        declaration = declaration.miss_grace_seconds(whole(seconds, "miss_grace_seconds")?);
+    }
+    if let Some(notifications) = wire.notifications {
+        let reminder = notifications
+            .reminder_interval_seconds
+            .map(|n| whole(n, "reminder_interval_seconds"))
+            .transpose()?;
+        declaration = declaration.notifications(notifications.events, reminder);
+    }
+    Ok(declaration)
 }
 
 async fn start(command: StartCommand) -> Result<Runner, ()> {
@@ -142,25 +219,33 @@ async fn start(command: StartCommand) -> Result<Runner, ()> {
         SecretStoreKind::Retaining => builder.secret_store(Retaining(files)),
     };
     for script in command.handlers {
+        let declaration = script.declaration.clone().map(declaration).transpose()?;
         let script = Arc::new(script);
-        builder = builder.on(script.handler_key.clone(), move |job| {
+        let handler = {
             let script = Arc::clone(&script);
-            async move {
-                emit(&HandlerInvokedEvent {
-                    handler_key: job.handler_key,
-                    delivery_id: job.delivery_id,
-                    run_id: job.run_id,
-                    job_id: job.job_id,
-                    job_name: job.job_name,
-                    handler_invoked_event_type: HandlerInvokedEventType::HandlerInvoked,
-                });
-                tokio::time::sleep(Duration::from_millis(script.delay_ms.max(0) as u64)).await;
-                match script.outcome {
-                    HandlerOutcomeKind::ReplyOk => Ok(script.message.clone()),
-                    HandlerOutcomeKind::ReplyErr => Err(script.message.clone()),
+            move |job: cruma_tron_runner::Job| {
+                let script = Arc::clone(&script);
+                async move {
+                    emit(&HandlerInvokedEvent {
+                        handler_key: job.handler_key,
+                        delivery_id: job.delivery_id,
+                        run_id: job.run_id,
+                        job_id: job.job_id,
+                        job_name: job.job_name,
+                        handler_invoked_event_type: HandlerInvokedEventType::HandlerInvoked,
+                    });
+                    tokio::time::sleep(Duration::from_millis(script.delay_ms.max(0) as u64)).await;
+                    match script.outcome {
+                        HandlerOutcomeKind::ReplyOk => Ok(script.message.clone()),
+                        HandlerOutcomeKind::ReplyErr => Err(script.message.clone()),
+                    }
                 }
             }
-        });
+        };
+        builder = match declaration {
+            Some(declaration) => builder.on_job(script.handler_key.clone(), declaration, handler),
+            None => builder.on(script.handler_key.clone(), handler),
+        };
     }
     match builder.connect().await {
         Ok(runner) => Ok(runner),
