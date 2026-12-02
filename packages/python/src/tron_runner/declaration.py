@@ -224,3 +224,6 @@ def log_result(logger: logging.Logger, result: JobDeclarationResult) -> None:
                     pinned.sdk_version or "-",
                     pinned.runner_version or "-",
                 )
+        case _:
+            # A newer Tron's outcome this SDK does not know: reported as sent, never a reason to drop the connection.
+            logger.warning("declared job %r answered with an outcome this SDK does not know: %s (job %s)", name, outcome.status.value, job)

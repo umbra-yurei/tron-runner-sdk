@@ -53,6 +53,14 @@ const HAND_MESSAGE = "hand job ok";
 const FALLBACK_HANDLER_KEY = "fallback-declaration-handler";
 const FALLBACK_JOB_NAME = "fallback-declaration";
 const FALLBACK_MESSAGE = "served without declarations";
+const FUTURE_HANDLER_KEY = "future-outcome-handler";
+const FUTURE_JOB_NAME = "future-outcome";
+const FUTURE_REFUSED_HANDLER_KEY = "future-refusal-handler";
+const FUTURE_REFUSED_JOB_NAME = "future-refusal";
+const FUTURE_MESSAGE = "served despite an unknown outcome";
+// Values a newer Tron may send that no SDK knows: Tron adds outcomes and refusal reasons without a new protocol version.
+const FUTURE_STATUS = "superseded_by_a_newer_tron";
+const FUTURE_REASON = "refused_by_a_newer_tron";
 const DECLARATION_WAIT_MS = 15_000;
 
 function declaration(name: string, handlerKey: string, cron: string): JobDeclaration {
@@ -428,6 +436,38 @@ export const scenarios: Scenario[] = [
       await adapter.expect("handler_invoked", (event) => event.run_id === handRun.id);
       const handDone = await user.waitForRun(handJob, handRun.id, ["succeeded"], RUN_TIMEOUT_MS);
       checkEqual(handDone.deliveries[0]?.outcome_message, HAND_MESSAGE, "the refused declaration's handler's recorded message");
+    },
+  },
+  {
+    name: "an announced outcome or refusal reason the SDK does not know neither fails nor drops the connection",
+    requires: "declarations",
+    async run(context) {
+      const user = context.newUser();
+      // Tron answers both declarations; the proxy turns its answers into values only a newer Tron would send.
+      const proxy = await context.proxy({
+        rewriteAnnounced: (frame) => ({
+          ...frame,
+          jobs: frame.jobs?.map((result) =>
+            result.name === FUTURE_JOB_NAME
+              ? { ...result, outcome: { ...result.outcome, status: FUTURE_STATUS } }
+              : { ...result, outcome: { status: "refused", reason: FUTURE_REASON } },
+          ),
+        }),
+      });
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("future-outcomes"),
+        tronUrl: proxy.url,
+        handlers: [
+          declared(handler(FUTURE_HANDLER_KEY, "reply_ok", FUTURE_MESSAGE), declaration(FUTURE_JOB_NAME, FUTURE_HANDLER_KEY, DECLARED_CRON)),
+          declared(handler(FUTURE_REFUSED_HANDLER_KEY, "reply_ok", HAND_MESSAGE), declaration(FUTURE_REFUSED_JOB_NAME, FUTURE_REFUSED_HANDLER_KEY, DECLARED_CRON)),
+        ],
+      });
+      const job = await user.waitForJob(FUTURE_JOB_NAME, DECLARATION_WAIT_MS);
+      const run = await user.triggerRun(job.id);
+      await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      const done = await user.waitForRun(job.id, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(done.deliveries[0]?.outcome_message, FUTURE_MESSAGE, "the recorded message of a job answered with an unknown outcome");
+      checkEqual(proxy.connections, 1, "connections the runner opened (an undecodable announced frame makes it reconnect)");
     },
   },
   {

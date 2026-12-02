@@ -320,6 +320,39 @@ describe("Runner with job declarations", () => {
     await sdk.stop();
   });
 
+  test("an outcome or refusal reason this SDK does not know is emitted as sent; the runner still connects and serves", async () => {
+    tron.declarations = "answers";
+    tron.answer = (name) =>
+      name === "nightly" ? { status: "superseded_by_a_newer_tron", job_id: JOB_ID } : { status: "refused", reason: "refused_by_a_newer_tron" };
+    const logger = new Recorded();
+    const results: JobDeclarationResult[] = [];
+    const socketsBefore = tron.sockets.length;
+    const reportsBefore = tron.reports.length;
+    const sdk = runner(logger, "unknown-outcome")
+      .handle("send-report", () => ok("sent"), { name: "nightly", cron: "0 30 5 * * *" })
+      .handle("cleanup", () => ok("cleaned"), { name: "hourly", cron: "0 0 * * * *" })
+      .on("jobDeclared", (result) => results.push(result));
+    await sdk.start();
+
+    assert.deepEqual(
+      results.map((result) => [result.name, result.outcome.status, result.outcome.reason]),
+      [
+        ["nightly", "superseded_by_a_newer_tron", undefined],
+        ["hourly", "refused", "refused_by_a_newer_tron"],
+      ],
+    );
+    assert.deepEqual(logger.at("warn"), [
+      `[tron-runner] declared job "nightly" answered with an outcome this SDK does not know: superseded_by_a_newer_tron (job ${JOB_ID})`,
+      `[tron-runner] declared job "hourly" refused: refused_by_a_newer_tron`,
+    ]);
+    const socket = await tron.announced(socketsBefore + 1);
+    tron.push(socket, "send-report", "5b6c1c0e-2f0a-4c8e-9d54-0a7a1d6a2c11");
+    await tron.reported(reportsBefore + 1);
+    assert.deepEqual(tron.reports.slice(reportsBefore).map((report) => report.outcome.ok), ["sent"]);
+    assert.equal(tron.sockets.length, socketsBefore + 1, "one connection, never dropped and retried");
+    await sdk.stop();
+  });
+
   test("declarations are announced again on every reconnect, and answered each time", async () => {
     tron.declarations = "answers";
     tron.answer = () => ({ status: "applied", job_id: JOB_ID });

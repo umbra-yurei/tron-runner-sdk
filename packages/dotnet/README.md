@@ -89,7 +89,9 @@ Tron answers each declaration separately on every connection, with a generated `
 range, a name declared twice, …), or `Conflict` when another live runner of the same worker key declares the job
 differently. Each answer is logged through the `ILogger` in `RunnerClientOptions.Logger` (a refusal or conflict at
 `Warning` with its reason) and raised as the `JobDeclared` event. A refused declaration changes no job and never stops
-the runner: its handler and every other handler and declaration keep working.
+the runner: its handler and every other handler and declaration keep working. A newer Tron may answer with a status or
+refusal reason this SDK does not know; it arrives as `Status.Unknown` or `JobDeclarationRefusalEnum.Unknown`, is logged
+at `Warning`, and never fails the connection.
 
 Against a Tron that does not take declarations, the runner announces its handlers without them, logs
 `declarations not supported by this server` once at `Warning`, and serves every handler as usual.

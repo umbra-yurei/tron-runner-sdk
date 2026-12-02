@@ -474,9 +474,9 @@ export interface DeclaredVersion {
  * not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
  * `announce`.
  */
-export type JobDeclarationRefusal = "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
+export type JobDeclarationRefusal = "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored" | (string & {}); // any other string: a value this SDK does not know, sent by a newer Tron
 
-export type Status = "applied" | "unchanged" | "refused" | "conflict";
+export type Status = "applied" | "unchanged" | "refused" | "conflict" | (string & {}); // any other string: a value this SDK does not know, sent by a newer Tron
 
 export type AnnouncedFrameType = "announced";
 
@@ -1520,6 +1520,7 @@ function transform(val: any, typ: any, getProps: any, key: any = '', parent: any
 
     function transformEnum(cases: string[], val: any): any {
         if (cases.indexOf(val) !== -1) return val;
+        if (typeof val === "string" && openEnums.has(cases)) return val;
         return invalidValue(cases.map(a => { return l(a); }), val, key, parent);
     }
 
@@ -1611,6 +1612,13 @@ function m(additional: any) {
 
 function r(name: string) {
     return { ref: name };
+}
+
+// Enums Tron adds values to without a new protocol version: a value this SDK does not know decodes as sent.
+const openEnums = new WeakSet<string[]>();
+function openEnum(cases: string[]): string[] {
+    openEnums.add(cases);
+    return cases;
 }
 
 const typeMap: any = {
@@ -1945,7 +1953,7 @@ const typeMap: any = {
     "AnnounceFrameType": [
         "announce",
     ],
-    "JobDeclarationRefusal": [
+    "JobDeclarationRefusal": openEnum([
         "duplicate_name",
         "invalid_cron",
         "invalid_name",
@@ -1955,13 +1963,13 @@ const typeMap: any = {
         "setting_out_of_range",
         "unknown_handler_key",
         "unknown_time_zone",
-    ],
-    "Status": [
+    ]),
+    "Status": openEnum([
         "applied",
         "conflict",
         "refused",
         "unchanged",
-    ],
+    ]),
     "AnnouncedFrameType": [
         "announced",
     ],

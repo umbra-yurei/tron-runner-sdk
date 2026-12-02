@@ -171,6 +171,46 @@ public sealed class DeclarationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnOutcomeOrRefusalReasonThisSdkDoesNotKnowIsRaisedAsUnknownAndTheRunnerStillConnects()
+    {
+        // The generated encoder cannot write a value the SDK does not know, so a typed frame's known values are swapped on the wire.
+        var announced = new AnnouncedFrame
+        {
+            Type = AnnouncedFrameType.Announced,
+            Jobs =
+            [
+                new JobDeclarationResult { Name = "nightly", Outcome = new JobDeclarationOutcome { Status = Status.Unchanged, JobId = Guid.NewGuid() } },
+                new JobDeclarationResult { Name = "hourly", Outcome = new JobDeclarationOutcome { Status = Status.Refused, Reason = JobDeclarationRefusalEnum.NotStored } },
+            ],
+        }.ToJson().Replace("\"unchanged\"", "\"superseded_by_a_newer_tron\"").Replace("\"not_stored\"", "\"refused_by_a_newer_tron\"");
+        Assert.Contains("superseded_by_a_newer_tron", announced);
+        Assert.Contains("refused_by_a_newer_tron", announced);
+        var server = Task.Run(async () =>
+        {
+            var ws = await AcceptAsync();
+            await ReadAsync(ws);
+            await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
+            await ReadAsync(ws);
+            await ws.SendAsync(Encoding.UTF8.GetBytes(announced), WebSocketMessageType.Text, endOfMessage: true, default);
+            return ws;
+        });
+
+        await using var runner = NewRunner();
+        var results = new List<JobDeclarationResult>();
+        runner.JobDeclared += result => results.Add(result);
+        runner.Handle("nightly", Ok, new JobDeclaration { Cron = "0 30 5 * * *" });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        using var ws = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Equal(new[] { Status.Unknown, Status.Refused }, results.Select(r => r.Outcome.Status));
+        Assert.Equal(JobDeclarationRefusalEnum.Unknown, results[1].Outcome.Reason);
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.StartsWith("declared job nightly answered with an outcome this SDK does not know"));
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message == "declared job hourly refused: Unknown");
+    }
+
+    [Fact]
     public async Task ATronWithoutDeclarationSupportIsAnnouncedAgainWithoutJobsAndLoggedOnce()
     {
         var server = Task.Run(async () =>

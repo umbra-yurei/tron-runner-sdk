@@ -204,6 +204,43 @@ def test_declarations_are_announced_on_every_connection_and_each_answer_is_logge
     assert NOT_SUPPORTED not in " ".join(warnings)
 
 
+def test_an_outcome_or_refusal_reason_this_sdk_does_not_know_is_passed_on_as_sent_and_the_runner_still_serves(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="tron_runner")
+    unknown_status = protocol.Status("superseded_by_a_newer_tron")
+    unknown_reason = JobDeclarationRefusal("refused_by_a_newer_tron")
+
+    async def scenario() -> None:
+        async with FakeTron() as tron:
+            tron.answer_announcement = lambda _: announced(
+                [
+                    result("nightly", unknown_status),
+                    result("hourly", protocol.Status.REFUSED, reason=unknown_reason),
+                ]
+            )
+            deliveries = serve_deliveries(tron, ["send-report"])
+            declared: list[JobDeclarationResult] = []
+            runner = Runner(tron.url, "good", secret_store=FileSecretStore(tmp_path), on_job_declared=declared.append)
+            runner.register("send-report", handler_ok, job=JobDeclaration("nightly", "0 30 5 * * *"))
+            runner.register("cleanup", handler_ok, job=JobDeclaration("hourly", "0 0 * * * *"))
+
+            async with runner:
+                await until_reported(tron, 1)
+
+            assert tron.connections == 1
+            assert {report.delivery_id for report in reports(tron)} == set(deliveries.values())
+            assert [item.name for item in declared] == ["nightly", "hourly"]
+            assert declared[0].outcome.status.value == "superseded_by_a_newer_tron"
+            assert declared[0].outcome.status not in set(protocol.Status)
+            assert declared[1].outcome.reason is not None and declared[1].outcome.reason.value == "refused_by_a_newer_tron"
+            warnings = messages(caplog, logging.WARNING)
+            assert any("'nightly' answered with an outcome this SDK does not know: superseded_by_a_newer_tron" in m for m in warnings)
+            assert any("'hourly' refused: refused_by_a_newer_tron" in m for m in warnings)
+
+    run(scenario)
+
+
 def test_a_runner_without_declarations_announces_no_jobs_field(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     async def scenario() -> None:
         async with FakeTron() as tron:

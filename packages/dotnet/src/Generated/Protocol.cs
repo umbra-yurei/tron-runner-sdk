@@ -1142,9 +1142,9 @@ namespace Cruma.Tron.Runner.Generated
     /// not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
     /// `announce`.
     /// </summary>
-    public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone };
+    public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone, Unknown };
 
-    public enum Status { Applied, Conflict, Refused, Unchanged };
+    public enum Status { Applied, Conflict, Refused, Unchanged, Unknown };
 
     public enum AnnouncedFrameType { Announced };
 
@@ -2289,7 +2289,7 @@ namespace Cruma.Tron.Runner.Generated
                 case "unknown_time_zone":
                     return JobDeclarationRefusalEnum.UnknownTimeZone;
             }
-            throw new Exception("Cannot unmarshal type JobDeclarationRefusalEnum");
+            return JobDeclarationRefusalEnum.Unknown; // a value this SDK does not know, sent by a newer Tron
         }
 
         public override void Write(Utf8JsonWriter writer, JobDeclarationRefusalEnum value, JsonSerializerOptions options)
@@ -2348,7 +2348,7 @@ namespace Cruma.Tron.Runner.Generated
                 case "unchanged":
                     return Status.Unchanged;
             }
-            throw new Exception("Cannot unmarshal type Status");
+            return Status.Unknown; // a value this SDK does not know, sent by a newer Tron
         }
 
         public override void Write(Utf8JsonWriter writer, Status value, JsonSerializerOptions options)

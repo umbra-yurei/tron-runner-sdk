@@ -801,12 +801,32 @@ class JobDeclarationRefusal(Enum):
     UNKNOWN_HANDLER_KEY = "unknown_handler_key"
     UNKNOWN_TIME_ZONE = "unknown_time_zone"
 
+    @classmethod
+    def _missing_(cls, value: Any) -> Any:
+        # A value this SDK does not know, sent by a newer Tron: kept as sent instead of failing the frame.
+        if not isinstance(value, str):
+            return None
+        member = object.__new__(cls)
+        member._name_ = "UNKNOWN"
+        member._value_ = value
+        return member
+
 
 class Status(Enum):
     APPLIED = "applied"
     CONFLICT = "conflict"
     REFUSED = "refused"
     UNCHANGED = "unchanged"
+
+    @classmethod
+    def _missing_(cls, value: Any) -> Any:
+        # A value this SDK does not know, sent by a newer Tron: kept as sent instead of failing the frame.
+        if not isinstance(value, str):
+            return None
+        member = object.__new__(cls)
+        member._name_ = "UNKNOWN"
+        member._value_ = value
+        return member
 
 
 @dataclass
