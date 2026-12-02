@@ -59,6 +59,64 @@ A runner can register any number of handlers. Each `work` frame names the handle
 SDK runs the handler registered under that key. A delivery for a key with no registered handler is not accepted and
 surfaces an `UnknownHandlerError` (with `deliveryId` and `handlerKey`) through the `error` event. Multi-handler routing needs a Tron whose `work` frame carries `handler_key`.
 
+### Declaring a job beside its handler
+
+Pass a `JobDeclaration` as the third argument of `handle` to also declare the scheduled job that runs the handler. The
+runner sends the declarations in its announcement on every connection, and Tron creates the job (or brings it back in
+line with the declaration) as a job managed by code: its declared fields are locked in Tron's UI.
+
+<!-- declaration-example:start -->
+```ts
+import { FileSecretStore, ok, Runner, type JobDeclaration } from "@cruma-io/tron-runner";
+
+const runner = new Runner({
+  url: process.env.TRON_URL!,
+  token: process.env.TRON_WORKER_KEY!,
+  secretStore: new FileSecretStore(process.env.TRON_SECRET_DIR!),
+});
+
+const nightly: JobDeclaration = {
+  name: "nightly-report",
+  cron: "0 30 5 * * *", // cron with a seconds field
+  timeZone: "Europe/Stockholm",
+  overlapPolicy: "skip",
+  retries: { maxAttempts: 3, backoff: "exponential", backoffSeconds: 30, maxBackoffSeconds: 600, onErr: true },
+  missedRun: { policy: "deferred_until_runner", limit: 1 },
+  deliveryMode: { mode: "one_runner" },
+  deliveryTimeoutSeconds: 30,
+  latenessThresholdSeconds: 600,
+  notifications: { events: ["failed", "missed"] },
+};
+
+runner.handle("send-report", (delivery) => ok(`sent the report for ${delivery.jobName}`), nightly);
+runner.handle("ad-hoc", () => ok("ran")); // a handler without a declaration, exactly as before
+
+// A refusal or conflict is logged as a warning; every answer, with its typed reason, also arrives here.
+runner.on("jobDeclared", (result) => {
+  if (result.outcome.status === "refused") console.warn(`${result.name} was refused: ${result.outcome.reason}`);
+});
+
+await runner.start();
+```
+<!-- declaration-example:end -->
+
+Every setting left out takes Tron's default for a declared job. Who is notified is set on the job in Tron, never in the
+declaration. The other choices are `{ policy: "skip" }` for a missed run, and `{ mode: "every_connected",
+minimumSuccessCount? }`, `{ mode: "advanced_at_most", count }` and `{ mode: "advanced_at_least", count }` for the delivery
+mode; the field types come from the generated protocol, so a typo does not compile. A runner may declare at most
+`MAX_JOB_DECLARATIONS` (128) jobs; declaring one more throws `RunnerStateError`.
+
+Tron answers each declaration separately on every connection, with a generated `JobDeclarationResult`: `applied`,
+`unchanged`, `refused` with a typed `JobDeclarationRefusal` reason (an invalid cron or time zone, a setting out of range,
+a name declared twice, …), or `conflict` when another live runner of the same worker key declares the job differently.
+Each answer is written to the runner's `logger` and emitted as a `jobDeclared` event. A refusal or conflict is a
+warning with its reason; `applied` is info and `unchanged` debug. Without a `logger` only the warnings are written, to
+stderr through `console.warn`; pass `logger: console` (or your own `{ debug, info, warn }`) to see every line. A refused declaration changes no job and never stops the runner: its
+handler and every other handler and declaration keep working.
+
+Against a Tron that does not take declarations, the runner announces its handlers without them, logs
+`declarations not supported by this server` once as a warning, and serves every handler as usual.
+
 The wire messages are generated from Tron's published AsyncAPI document, so the package cannot drift from the protocol
 by hand-editing; see the [repository](https://github.com/umbra-yurei/tron-runner-sdk) for the thin-SDK contract and the
 conformance suite this package passes against a real Tron.

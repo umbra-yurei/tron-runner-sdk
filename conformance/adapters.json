@@ -14,7 +14,10 @@
         "node",
         "conformance/adapters/typescript/adapter.ts"
       ],
-      "cwd": "."
+      "cwd": ".",
+      "capabilities": [
+        "declarations"
+      ]
     },
     {
       "name": "python",
