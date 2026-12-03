@@ -67,6 +67,7 @@ Register a handler with `on_job` instead of `on` to also declare the scheduled j
 declaration in its announcement on every connection, and Tron creates the job (or brings it back in line with the
 declaration) as a job managed by code: its declared fields are locked in Tron's UI.
 
+<!-- declaration-example:start -->
 ```rust
 use cruma_tron_runner::{
     protocol::{NotificationEvent, OverlapPolicy, RetryBackoff},
@@ -90,8 +91,10 @@ let runner = Runner::builder(endpoint, std::env::var("TRON_WORKER_KEY")?)
     .connect()
     .await?;
 ```
+<!-- declaration-example:end -->
 
-Every setting left out takes Tron's default for a declared job. Who is notified is set on the job in Tron, never in the
+The same lines run against a scripted Tron in `tests/declarations.rs`, which keeps this block equal to them. Every
+setting left out takes Tron's default for a declared job. Who is notified is set on the job in Tron, never in the
 declaration. A runner may declare at most `MAX_JOB_DECLARATIONS` jobs; more is `Error::Configuration` from `connect()`.
 
 Tron answers each declaration separately, after every `Event::Connected`, as `Event::JobDeclared` carrying the generated
