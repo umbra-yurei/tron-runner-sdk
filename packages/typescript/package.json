@@ -1,6 +1,6 @@
 {
   "name": "@cruma-io/tron-runner",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Runner SDK for Tron: connect a worker, register handlers, and report Ok/Err results for scheduled jobs",
   "license": "MIT",
   "type": "module",

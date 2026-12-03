@@ -7,6 +7,11 @@ from. Both are emitted into each package by `npm run generate`, so the table bel
 
 | SDK | Registry name | Version | Runner protocol | AsyncAPI document | Git tag | Published |
 | --- | --- | --- | --- | --- | --- | --- |
+| Rust | `cruma-tron-runner` (crates.io) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
+| Python | `cruma-tron-runner` (PyPI) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
+| TypeScript | `@cruma-io/tron-runner` (npm) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
+| .NET | `Cruma.Tron.Runner` (NuGet) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
+| Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.3.0 | v1 | 0.1.0 | `packages/go/v0.3.0` | |
 | Rust | `cruma-tron-runner` (crates.io) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
 | Python | `cruma-tron-runner` (PyPI) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
 | TypeScript | `@cruma-io/tron-runner` (npm) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
@@ -14,6 +19,32 @@ from. Both are emitted into each package by `npm run generate`, so the table bel
 | Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.2.0 | v1 | 0.1.0 | `packages/go/v0.2.0` | 2026-12-01 |
 
 The "Published" column holds the publish date (UTC); the commit that follows each publish fills it in.
+
+## 0.3.0
+
+All five SDKs, one version. New public API: job declarations. A handler can be registered together with the scheduled
+job that runs it (cron with a seconds field, time zone, overlap policy, retries, missed-run handling, delivery mode and
+timeouts, and which events notify). The runner sends its declarations in its announcement on every connection, and Tron
+creates the job, or brings it back in line with the declaration, as a job managed by code whose declared fields are locked
+in Tron's UI. The option is `RunnerBuilder::on_job` (Rust), `job=JobDeclaration(...)` on `register` or `@runner.handler`
+(Python), the third argument of `handle` (TypeScript), a `JobDeclaration` as the third argument of `Handle` (.NET) and
+`tronrunner.WithJob(JobDeclaration{...})` on `Runner.Handle` (Go).
+
+Tron answers each declaration separately: `applied`, `unchanged`, `refused` with a typed reason, or `conflict` when
+another live runner declares the same job differently. Each answer is logged (a refusal or conflict as a warning) and
+handed to the caller: `Event::JobDeclared` (Rust), `on_job_declared` (Python), the `jobDeclared` event (TypeScript),
+`JobDeclared` (.NET) and `Hooks.OnJobDeclared` (Go). A refused or conflicting declaration changes no job and never stops
+the runner. A status or refusal reason the SDK does not know arrives as an unknown value, is logged and never fails the
+connection.
+
+Declarations are optional. A handler registered without one is announced exactly as in 0.2.x, so upgrading without
+declaring anything changes nothing. Declarations need a Tron that takes them (the release after v0.1.18). Against an
+older Tron, which does not answer them, the runner announces its handlers without declarations, logs `declarations not
+supported by this server` once as a warning (Rust also emits `Event::DeclarationsUnsupported` once) and serves every
+handler as usual; no job is created.
+
+The runner protocol stays v1 and the AsyncAPI document 0.1.0. Every adapter passes the declaration conformance cases;
+the release gate ran against Tron main at `1851ba6`, the Tron the next production release ships.
 
 ## 0.2.0
 
