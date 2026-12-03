@@ -430,3 +430,82 @@ async fn more_declarations_than_tron_takes_is_a_configuration_error() {
     }
     assert!(matches!(builder.connect().await, Err(Error::Configuration(_))));
 }
+
+/// The declaration example in README.md, run as written: the lines between the `declaration-example` markers are the
+/// README's block, and `the_readme_shows_the_declaration_example_exactly_as_tested` keeps the two equal.
+#[tokio::test]
+async fn the_readme_declaration_example_announces_its_job_and_serves_it() -> Result<(), Box<dyn std::error::Error>> {
+    captured();
+    let (listener, endpoint) = listen().await;
+    let directory = tempfile::tempdir()?;
+    std::env::set_var("TRON_URL", endpoint.websocket_url().replacen("ws://", "http://", 1));
+    std::env::set_var("TRON_WORKER_KEY", "documented-key");
+    std::env::set_var("TRON_SECRET_DIR", directory.path());
+
+    let tron = tokio::spawn(async move {
+        let (mut server, announce) = authenticate(&listener).await;
+        announced(&mut server, Some(vec![result("nightly-report", Status::Applied, None, None)])).await;
+        let report = deliver(&mut server, "send-report").await;
+        (announce, report)
+    });
+
+    // declaration-example:start
+    use cruma_tron_runner::{
+        protocol::{NotificationEvent, OverlapPolicy, RetryBackoff},
+        DeliveryMode, Endpoint, FileSecretStore, JobDeclaration, MissedRun, Retries, Runner,
+    };
+
+    let endpoint = Endpoint::from_base_url(&std::env::var("TRON_URL")?)?;
+    let nightly = JobDeclaration::new("nightly-report", "0 30 5 * * *") // cron with a seconds field
+        .time_zone("Europe/Stockholm")
+        .overlap_policy(OverlapPolicy::Skip)
+        .retry_policy(Retries::new(3, RetryBackoff::Exponential, 30, 600).on_err())
+        .missed_run(MissedRun::DeferredUntilRunner { limit: 1 })
+        .delivery_mode(DeliveryMode::OneRunner)
+        .delivery_timeout_seconds(30)
+        .lateness_threshold_seconds(600)
+        .notifications([NotificationEvent::Failed, NotificationEvent::Missed], None);
+    let runner = Runner::builder(endpoint, std::env::var("TRON_WORKER_KEY")?)
+        .secret_store(FileSecretStore::new(std::env::var("TRON_SECRET_DIR")?)?)
+        .on_job("send-report", nightly, |job| async move { Ok(format!("sent the report for {}", job.job_name)) })
+        .on("ad-hoc", |_| async { Ok("ran".to_owned()) }) // a handler without a declaration, exactly as before
+        .connect()
+        .await?;
+    // declaration-example:end
+
+    let (announce, report) = tron.await?;
+    let jobs = announce.announcement.jobs.expect("the announcement carries the declaration");
+    let declared: Vec<(&str, &str, Option<&str>)> = jobs
+        .iter()
+        .map(|job| (job.name.as_str(), job.handler_key.as_str(), job.time_zone.as_deref()))
+        .collect();
+    assert_eq!(declared, [("nightly-report", "send-report", Some("Europe/Stockholm"))]);
+    assert_eq!(announce.announcement.handler_keys, ["ad-hoc", "send-report"]);
+    assert_eq!(report.outcome.ok.as_deref(), Some("sent the report for job"));
+    runner.stop().await;
+    Ok(())
+}
+
+#[test]
+fn the_readme_shows_the_declaration_example_exactly_as_tested() {
+    const START: &str = "<!-- declaration-example:start -->\n```rust\n";
+    const END: &str = "```\n<!-- declaration-example:end -->";
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = std::fs::read_to_string(package.join("README.md")).unwrap();
+    let start = readme.find(START).expect("README.md has no declaration example block") + START.len();
+    let end = start + readme[start..].find(END).expect("README.md's declaration example block is not closed");
+
+    let source = std::fs::read_to_string(package.join("tests/declarations.rs")).unwrap();
+    let lines: Vec<&str> = source.lines().collect();
+    let from = lines.iter().position(|line| line.trim() == "// declaration-example:start").unwrap() + 1;
+    let to = lines.iter().position(|line| line.trim() == "// declaration-example:end").unwrap();
+    let region = &lines[from..to];
+    let indent = region
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len() - line.trim_start().len())
+        .min()
+        .unwrap();
+    let tested: String = region.iter().map(|line| format!("{}\n", line.get(indent..).unwrap_or(""))).collect();
+    assert_eq!(&readme[start..end], tested);
+}

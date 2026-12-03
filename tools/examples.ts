@@ -6,13 +6,20 @@
 // This tool extracts them and emits everything that displays them:
 //   docs/runner-examples.ts       the typed data the Tron Runners page renders (vendored into Tron as-is)
 //   <package>/README.md           the example block between the `tron-runner-example` markers
-//   --book-dir <cruma-main-web>   the generated section of the public Tron book's Runners chapter
+//   --book-dir <cruma-main-web>   the generated sections of the public Tron book's Runners chapter and, once the
+//                                 book has it, its "Define jobs in code" chapter
 //   --tron-dir <tron>             Tron's vendored copy of docs/runner-examples.ts
 //
 //   node tools/examples.ts [--check] [--tron-dir ../tron] [--book-dir ../cruma-main-web]
 //
 // Without --check it rewrites what is stale; with --check it fails on any drift (CI runs it without the
 // directories; give them to check or refresh the consumers).
+//
+// The job-declaration examples run the other way round: each README's `declaration-example` block is the source, and
+// each SDK's tests run the lines it shows and fail when the README differs from them (Rust `tests/declarations.rs`,
+// Python `tests/test_declarations.py`, TypeScript `test/declarations.test.ts`, .NET `tests/DeclarationTests.cs`, Go
+// `declaration_example_test.go`). This tool copies those blocks into the book chapter's `tron-declaration-examples`
+// block.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +43,8 @@ interface Language {
   registry: string;
   packageUrl: (name: string) => string;
   install: (name: string) => string[];
+  /** The book's sentence introducing this SDK's declaration example, given the package name. */
+  declarationLead: (name: string) => string;
 }
 
 const match = (pattern: RegExp, text: string, what: string): string => {
@@ -56,6 +65,7 @@ const languages: Language[] = [
     registry: "crates.io",
     packageUrl: (name) => `https://crates.io/crates/${name}`,
     install: (name) => [`cargo add ${name}`],
+    declarationLead: () => "Register the handler with `on_job` instead of `on` to declare its job.",
   },
   {
     id: "python",
@@ -68,6 +78,7 @@ const languages: Language[] = [
     registry: "PyPI",
     packageUrl: (name) => `https://pypi.org/project/${name}/`,
     install: (name) => [`pip install ${name}`],
+    declarationLead: () => "Pass the declaration as `job=` to `@runner.handler` or `runner.register`.",
   },
   {
     id: "typescript",
@@ -81,6 +92,7 @@ const languages: Language[] = [
     registry: "npm",
     packageUrl: (name) => `https://www.npmjs.com/package/${name}`,
     install: (name) => [`npm install ${name}`],
+    declarationLead: () => "Pass the declaration as the third argument of `runner.handle`.",
   },
   {
     id: "dotnet",
@@ -96,6 +108,8 @@ const languages: Language[] = [
     registry: "NuGet",
     packageUrl: (name) => `https://www.nuget.org/packages/${name}`,
     install: (name) => [`dotnet add package ${name}`],
+    declarationLead: () =>
+      "Pass the declaration as the third argument of `runner.Handle`. A declaration without `Name` names the job after its handler key, here `cleanup-search-logs`. A file that also imports `Cruma.Tron.Runner.Generated` needs `using JobDeclaration = Cruma.Tron.Runner.JobDeclaration;`.",
   },
   {
     id: "go",
@@ -108,6 +122,8 @@ const languages: Language[] = [
     registry: "pkg.go.dev",
     packageUrl: (name) => `https://pkg.go.dev/${name}`,
     install: (name) => [`go get ${name}`],
+    declarationLead: (name) =>
+      `Pass \`tronrunner.WithJob(...)\` to \`runner.Handle\`. The example also imports \`time\` and the package's \`generated\` subpackage, \`${name}/generated\`, for the setting values.`,
   },
 ];
 
@@ -222,15 +238,47 @@ const fenced = (fence: string, body: string): string => `\`\`\`${fence}\n${body.
 
 const READMEMARKER = { start: "<!-- tron-runner-example:start -->", end: "<!-- tron-runner-example:end -->" };
 const BOOKMARKER = { start: "<!-- tron-runner-examples:start -->", end: "<!-- tron-runner-examples:end -->" };
+const DECLARATIONREADMEMARKER = { start: "<!-- declaration-example:start -->", end: "<!-- declaration-example:end -->" };
+const DECLARATIONBOOKMARKER = { start: "<!-- tron-declaration-examples:start -->", end: "<!-- tron-declaration-examples:end -->" };
 
-/** `text` with what lies between the markers replaced; the markers must exist exactly once. */
-function between(text: string, markers: { start: string; end: string }, replacement: string, where: string): string {
+/** Where the markers sit in `text`; they must exist exactly once. */
+function bounds(text: string, markers: { start: string; end: string }, where: string): { start: number; end: number } {
   const start = text.indexOf(markers.start);
   const end = text.indexOf(markers.end);
   if (start === -1 || end === -1 || end < start || text.indexOf(markers.start, start + 1) !== -1) {
     throw new Error(`${where}: expected one ${markers.start} ... ${markers.end} pair`);
   }
-  return `${text.slice(0, start + markers.start.length)}\n${replacement}\n${text.slice(end)}`;
+  return { start: start + markers.start.length, end };
+}
+
+/** `text` with what lies between the markers replaced. */
+function between(text: string, markers: { start: string; end: string }, replacement: string, where: string): string {
+  const { start, end } = bounds(text, markers, where);
+  return `${text.slice(0, start)}\n${replacement}\n${text.slice(end)}`;
+}
+
+/** What lies between the markers. */
+function inside(text: string, markers: { start: string; end: string }, where: string): string {
+  const { start, end } = bounds(text, markers, where);
+  return text.slice(start, end).replace(/^\n|\n$/g, "");
+}
+
+/** Each README's declaration example: the block its SDK's tests run and keep equal to the README. */
+function declarationExamples(): { language: Language; name: string; block: string }[] {
+  return languages.map((language) => {
+    const block = inside(read(language.readme), DECLARATIONREADMEMARKER, language.readme);
+    if (!block.startsWith(`\`\`\`${language.fence}\n`) || !block.endsWith("\n```")) {
+      throw new Error(`${language.readme}: the declaration example is not one \`\`\`${language.fence} fence`);
+    }
+    return { language, name: language.manifest.name(read(language.manifest.path)), block };
+  });
+}
+
+/** The "Define jobs in code" chapter's section: one subsection per language with its README's declaration example. */
+function declarationBookSection(all: { language: Language; name: string; block: string }[]): string {
+  return all
+    .map(({ language, name, block }) => [`### ${language.label}`, "", language.declarationLead(name), "", block].join("\n"))
+    .join("\n\n");
 }
 
 /** The public book's section: one subsection per language, from the same data the Runners page renders. */
@@ -274,6 +322,14 @@ const option = (name: string): string | undefined => {
   if (bookDir) {
     const chapter = join(resolve(root, bookDir), "content/book/tron/04-runners.md");
     outputs.set(chapter, between(readFileSync(chapter, "utf8"), BOOKMARKER, bookSection(all), chapter));
+  }
+  const declarations = declarationBookSection(declarationExamples());
+  if (bookDir) {
+    const chapter = join(resolve(root, bookDir), "content/book/tron/07-define-jobs-in-code.md");
+    // The chapter is added to the book with the SDK release that declares jobs; until then there is nothing to write.
+    if (existsSync(chapter)) {
+      outputs.set(chapter, between(readFileSync(chapter, "utf8"), DECLARATIONBOOKMARKER, declarations, chapter));
+    } else console.log(`skipped ${chapter}: the book has no "Define jobs in code" chapter`);
   }
 
   const stale: string[] = [];

@@ -106,13 +106,13 @@ runner.Handle("ad-hoc", func(context.Context, tronrunner.Delivery) tronrunner.Ou
 ```
 <!-- declaration-example:end -->
 
-The same lines compile and run as `ExampleWithJob` in `example_test.go`. Every setting left at its zero value takes
-Tron's default for a declared job. Who is notified is set on the job in Tron, never in the declaration. The other choices
-are `SkipMissedRuns()` for a missed run, and `DeliverToEveryConnected(minimumSuccessCount)` (0: all of them),
-`DeliverToAtMost(n)` and `DeliverToAtLeast(n)` for the delivery mode; the enums (`OverlapPolicy`, `RetryBackoff`,
-`NotificationEvent`) are the generated protocol types, so a typo does not compile. Durations are sent as whole seconds:
-`Handle` returns an error for a negative or fractional one. A runner declares at most `MaxJobDeclarations` (128) jobs;
-one more makes `Handle` return `ErrTooManyJobDeclarations`.
+The same lines run against a scripted Tron in `declaration_example_test.go`, which keeps this block equal to them. Every
+setting left at its zero value takes Tron's default for a declared job. Who is notified is set on the job in Tron, never
+in the declaration. The other choices are `SkipMissedRuns()` for a missed run, and
+`DeliverToEveryConnected(minimumSuccessCount)` (0: all of them), `DeliverToAtMost(n)` and `DeliverToAtLeast(n)` for the
+delivery mode; the enums (`OverlapPolicy`, `RetryBackoff`, `NotificationEvent`) are the generated protocol types, so a
+typo does not compile. Durations are sent as whole seconds: `Handle` returns an error for a negative or fractional one.
+A runner declares at most `MaxJobDeclarations` (128) jobs; one more makes `Handle` return `ErrTooManyJobDeclarations`.
 
 Tron answers each declaration separately on every connection with a generated `JobDeclarationResult` (`JobDeclared`):
 `applied`, `unchanged`, `refused` with a typed `JobDeclarationRefusal` reason (an invalid cron or time zone, a setting
