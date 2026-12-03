@@ -41,7 +41,8 @@ It differs from `npm run conformance` in three ways that each close a hole a sou
 - **A pinned Tron, built and run in containers.** `pin.ts` names the commits of Tron and the three repositories its Cargo path
   dependencies live in (`umbra-auth`, `cruma-web-api`, `cruma-contracts`), and the Postgres image. They are exported with `git archive` and built by
   `Containerfile.tron` (backend only), then started with `AUTH_MODE=dev` next to Postgres on a private podman network. The pin is
-  the Tron running in production; move it when production moves, in a commit that says so. The host needs `git`, `podman`, Node 22,
+  the Tron the release targets: the one production runs, or, for a release that needs a newer Tron, the commit production is
+  about to deploy (publish only once it serves it); move it in a commit that says so. The host needs `git`, `podman`, Node 22,
   and the toolchains of the SDKs (`cargo`, `python3` with `venv`, `npm`, `dotnet`, `go`); the sibling checkouts default to `../tron`,
   `../umbra-auth`, `../cruma-web-api`, `../cruma-contracts` (`TRON_DIR`, `UMBRA_AUTH_DIR`, `CRUMA_WEB_API_DIR`,
   `CRUMA_CONTRACTS_DIR`). The first run builds Tron's image (a few
@@ -95,9 +96,9 @@ for the rest, and the closing line counts the skipped cases. The release run tak
 from this file. Before the first case the harness also asks the Tron under test which capabilities it speaks
 (`server-support.ts`: it announces an empty `jobs` list on a fresh worker key, and `announced` means Tron takes
 declarations) and prints the answer. A scenario that requires a capability also needs Tron to support it, unless it
-names that capability in `serverLacks`, in which case it runs only against a Tron without it: so the release run,
-pinned to the Tron production runs, proves the declaration fallback against an older Tron and the declaration
-scenarios against one that takes them. The
+names that capability in `serverLacks`, in which case it runs only against a Tron without it: so the same suite
+proves the declaration fallback against an older Tron and the declaration scenarios against one that takes them, and the
+release run proves whichever the pinned Tron is. The
 reference adapter in `adapters/reference/` implements all of this on Node's WebSocket and is what keeps the harness
 itself tested.
 

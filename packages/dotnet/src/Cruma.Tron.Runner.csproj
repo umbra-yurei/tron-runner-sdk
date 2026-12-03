@@ -11,7 +11,7 @@
     <!-- The generated bindings document their members; hand-written public API must too, so CS1591 stays an error there. -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageId>Cruma.Tron.Runner</PackageId>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Authors>Cruma</Authors>
     <Description>Runner SDK for Tron: connect with a worker API key, announce handlers, accept work, and report Ok or Err. Protocol messages are generated from Tron's published AsyncAPI document.</Description>
     <PackageTags>tron;scheduler;runner;worker;websocket</PackageTags>
