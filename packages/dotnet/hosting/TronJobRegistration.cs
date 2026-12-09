@@ -1,0 +1,137 @@
+using System.Reflection;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Cruma.Tron.Runner.Hosting;
+
+/// <summary>One job class registered with the runner, and how a delivery for it is run.</summary>
+internal sealed class TronJobRegistration
+{
+    /// <summary>The <see cref="Outcome.Ok"/> message of an <see cref="IPlainTronJob"/> that finished.</summary>
+    internal const string PlainJobCompletedMessage = "completed";
+
+    internal TronJobRegistration(Type jobType, TronJobAttribute attribute)
+    {
+        JobType = jobType;
+        Attribute = attribute;
+    }
+
+    internal Type JobType { get; }
+
+    internal TronJobAttribute Attribute { get; }
+
+    internal string Name => Attribute.Name;
+
+    /// <summary>The registration for <paramref name="jobType"/>, or why it cannot be a job.</summary>
+    internal static TronJobRegistration For(Type jobType)
+    {
+        ArgumentNullException.ThrowIfNull(jobType);
+        if (!jobType.IsClass || jobType.IsAbstract || jobType.ContainsGenericParameters)
+        {
+            throw new ArgumentException($"{jobType} is not a concrete class, so it cannot be a Tron job", nameof(jobType));
+        }
+
+        if (!typeof(ITronJob).IsAssignableFrom(jobType) && !typeof(IPlainTronJob).IsAssignableFrom(jobType))
+        {
+            throw new ArgumentException($"{jobType} implements neither {nameof(ITronJob)} nor {nameof(IPlainTronJob)}", nameof(jobType));
+        }
+
+        var attribute = jobType.GetCustomAttribute<TronJobAttribute>(inherit: false)
+            ?? throw new ArgumentException($"{jobType} has no [{nameof(TronJobAttribute)}], which names the job", nameof(jobType));
+        if (string.IsNullOrWhiteSpace(attribute.Name))
+        {
+            throw new ArgumentException($"{jobType}'s [{nameof(TronJobAttribute)}] has an empty name", nameof(jobType));
+        }
+
+        return new TronJobRegistration(jobType, attribute);
+    }
+
+    /// <summary>The configuration override for this job, if any.</summary>
+    internal TronJobOverride? OverrideFrom(TronRunnerOptions options) =>
+        options.Jobs.TryGetValue(Name, out var found) ? found : null;
+
+    /// <summary>The cron expression that applies: configuration first, then the attribute.</summary>
+    internal string? EffectiveCron(TronRunnerOptions options) => NonBlank(OverrideFrom(options)?.Cron) ?? NonBlank(Attribute.Cron);
+
+    /// <summary>The time zone that applies: configuration first, then the attribute.</summary>
+    internal string? EffectiveTimeZone(TronRunnerOptions options) => NonBlank(OverrideFrom(options)?.TimeZone) ?? NonBlank(Attribute.TimeZone);
+
+    /// <summary>The declaration announced for this job; the options have been validated.</summary>
+    internal JobDeclaration Declaration(TronRunnerOptions options) =>
+        Attribute.ToDeclaration(
+            EffectiveCron(options) ?? throw new InvalidOperationException($"job '{Name}' has no cron"),
+            EffectiveTimeZone(options));
+
+    /// <summary>A handler that runs each delivery in its own DI scope with this job resolved inside it.</summary>
+    internal RunnerHandler Handler(IServiceScopeFactory scopes, ILogger logger) => async (delivery, cancellationToken) =>
+    {
+        using var logScope = logger.BeginScope(new TronRunLogScope(delivery.JobName, delivery.RunId));
+        await using var scope = scopes.CreateAsyncScope();
+        var context = new TronJobContext
+        {
+            DeliveryId = delivery.DeliveryId,
+            RunId = delivery.RunId,
+            JobId = delivery.JobId,
+            JobName = delivery.JobName,
+            ScheduledFor = delivery.ScheduledFor,
+            Services = scope.ServiceProvider,
+        };
+        try
+        {
+            var job = scope.ServiceProvider.GetRequiredService(JobType);
+            switch (job)
+            {
+                case ITronJob withOutcome:
+                    return await withOutcome.RunAsync(context, cancellationToken).ConfigureAwait(false);
+                case IPlainTronJob plain:
+                    await plain.RunAsync(context, cancellationToken).ConfigureAwait(false);
+                    return Outcome.Ok(PlainJobCompletedMessage);
+                default:
+                    throw new InvalidOperationException($"{JobType} resolved to {job.GetType()}, which is not a Tron job");
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "job {JobName} failed in run {RunId}", delivery.JobName, delivery.RunId);
+            return Outcome.Err(string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message);
+        }
+    };
+
+    private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+}
+
+/// <summary>
+/// The logging scope around one run: structured providers see <see cref="JobNameKey"/> and <see cref="RunIdKey"/>
+/// as properties.
+/// </summary>
+internal sealed class TronRunLogScope : IReadOnlyList<KeyValuePair<string, object?>>
+{
+    internal const string JobNameKey = "JobName";
+    internal const string RunIdKey = "RunId";
+
+    private readonly string jobName;
+    private readonly Guid runId;
+
+    internal TronRunLogScope(string jobName, Guid runId) => (this.jobName, this.runId) = (jobName, runId);
+
+    public int Count => 2;
+
+    public KeyValuePair<string, object?> this[int index] => index switch
+    {
+        0 => new(JobNameKey, jobName),
+        1 => new(RunIdKey, runId),
+        _ => throw new ArgumentOutOfRangeException(nameof(index)),
+    };
+
+    public IEnumerator<KeyValuePair<string, object?>> GetEnumerator()
+    {
+        for (var i = 0; i < Count; i++)
+        {
+            yield return this[i];
+        }
+    }
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public override string ToString() => $"{JobNameKey}:{jobName} {RunIdKey}:{runId}";
+}

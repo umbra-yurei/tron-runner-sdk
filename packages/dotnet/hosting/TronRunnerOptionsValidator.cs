@@ -1,0 +1,104 @@
+using Microsoft.Extensions.Options;
+
+namespace Cruma.Tron.Runner.Hosting;
+
+/// <summary>
+/// Checks the runner's options and its registered jobs at startup, before any connection. Tron still validates the
+/// declarations it receives; this catches what can be known locally. Full cron grammar is left to Tron here: only an
+/// empty cron is refused.
+/// </summary>
+internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOptions>
+{
+    private static readonly string[] Schemes = [Uri.UriSchemeHttp, Uri.UriSchemeHttps, Uri.UriSchemeWs, Uri.UriSchemeWss];
+
+    private readonly IReadOnlyList<TronJobRegistration> jobs;
+    private readonly bool customSecretStore;
+    private readonly TronRunnerConfigurationPath path;
+
+    public TronRunnerOptionsValidator(
+        IEnumerable<TronJobRegistration> jobs,
+        IEnumerable<TronCustomSecretStore> customSecretStore,
+        TronRunnerConfigurationPath path)
+    {
+        this.jobs = jobs.ToList();
+        this.customSecretStore = customSecretStore.Any();
+        this.path = path;
+    }
+
+    public ValidateOptionsResult Validate(string? name, TronRunnerOptions options)
+    {
+        if (!options.Enabled)
+        {
+            return ValidateOptionsResult.Success;
+        }
+
+        var failures = new List<string>();
+        if (options.Url is null)
+        {
+            failures.Add($"{path.Key(nameof(options.Url))} is required");
+        }
+        else if (!options.Url.IsAbsoluteUri || !Schemes.Contains(options.Url.Scheme, StringComparer.Ordinal))
+        {
+            failures.Add($"{path.Key(nameof(options.Url))} must be an absolute http, https, ws or wss URL");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.WorkerKey))
+        {
+            failures.Add($"{path.Key(nameof(options.WorkerKey))} is required");
+        }
+
+        if (options.ConcurrencyCapacity < 1)
+        {
+            failures.Add($"{path.Key(nameof(options.ConcurrencyCapacity))} must be at least 1");
+        }
+
+        if (!customSecretStore && string.IsNullOrWhiteSpace(options.SecretDirectory))
+        {
+            failures.Add($"{path.Key(nameof(options.SecretDirectory))} is required unless AddTronSecretStore registers another store");
+        }
+
+        if (jobs.Count > JobDeclaration.MaxPerRunner)
+        {
+            failures.Add($"{jobs.Count} jobs are registered; Tron takes at most {JobDeclaration.MaxPerRunner} per runner");
+        }
+
+        foreach (var duplicate in jobs.GroupBy(job => job.Name, StringComparer.Ordinal).Where(group => group.Count() > 1))
+        {
+            var types = string.Join(", ", duplicate.Select(job => job.JobType.FullName));
+            failures.Add($"job name '{duplicate.Key}' is used by more than one class ({types})");
+        }
+
+        foreach (var job in jobs)
+        {
+            failures.AddRange(job.Attribute.Problems());
+            if (job.EffectiveCron(options) is null)
+            {
+                failures.Add($"job '{job.Name}' has no cron: set Cron on its [TronJob] or {JobKey(job.Name, nameof(TronJobOverride.Cron))}");
+            }
+
+            if (job.Attribute.TimeZone is { } attributeZone && !IsIanaZone(attributeZone))
+            {
+                failures.Add($"job '{job.Name}': [TronJob] TimeZone '{attributeZone}' is not a known IANA time zone");
+            }
+
+            if (job.OverrideFrom(options)?.TimeZone is { } overrideZone && !IsIanaZone(overrideZone))
+            {
+                failures.Add($"job '{job.Name}': {JobKey(job.Name, nameof(TronJobOverride.TimeZone))} '{overrideZone}' is not a known IANA time zone");
+            }
+        }
+
+        var names = jobs.Select(job => job.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var unknown in options.Jobs.Keys.Where(key => !names.Contains(key)).Order(StringComparer.Ordinal))
+        {
+            failures.Add($"{path.Key(nameof(options.Jobs))}:{unknown} names no registered job");
+        }
+
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+
+    private string JobKey(string job, string setting) => $"{path.Key(nameof(TronRunnerOptions.Jobs))}:{job}:{setting}";
+
+    /// <summary>An IANA name of a zone this machine knows; Windows zone ids are refused, because Tron reads IANA names.</summary>
+    internal static bool IsIanaZone(string id) =>
+        !string.IsNullOrWhiteSpace(id) && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) && zone.HasIanaId;
+}
