@@ -11,6 +11,7 @@ from. Both are emitted into each package by `npm run generate`, so the table bel
 | Python | `cruma-tron-runner` (PyPI) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
 | TypeScript | `@cruma-io/tron-runner` (npm) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
 | .NET | `Cruma.Tron.Runner` (NuGet) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
+| .NET hosting | `Cruma.Tron.Runner.Hosting` (NuGet) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
 | Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.3.0 | v1 | 0.1.0 | `packages/go/v0.3.0` | |
 | Rust | `cruma-tron-runner` (crates.io) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
 | Python | `cruma-tron-runner` (PyPI) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
@@ -42,6 +43,12 @@ declaring anything changes nothing. Declarations need a Tron that takes them (th
 older Tron, which does not answer them, the runner announces its handlers without declarations, logs `declarations not
 supported by this server` once as a warning (Rust also emits `Event::DeclarationsUnsupported` once) and serves every
 handler as usual; no job is created.
+
+.NET gains a second package, `Cruma.Tron.Runner.Hosting`, released in lockstep with `Cruma.Tron.Runner` from the same
+tag. `services.AddTronRunner(configuration.GetSection("Tron"))` binds and validates the runner's options at startup,
+runs the runner as a hosted service that connects in the background, reports deliveries an earlier process left
+unreported and finishes in-flight runs on shutdown, and declares `[TronJob]` classes (`ITronJob` or `IPlainTronJob`)
+that are resolved from a fresh DI scope for every run. `Tron:Enabled=false` turns the runner off without code changes.
 
 The runner protocol stays v1 and the AsyncAPI document 0.1.0. Every adapter passes the declaration conformance cases;
 the release gate ran against Tron main at `1851ba6`, the Tron the next production release ships.

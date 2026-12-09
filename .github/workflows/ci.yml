@@ -86,7 +86,7 @@ jobs:
         working-directory: packages/python
 
   dotnet:
-    name: .NET package builds, passes its tests and packs
+    name: .NET packages build, pass their tests and pack
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,6 +96,9 @@ jobs:
       - run: dotnet build packages/dotnet/src -c Release
       - run: dotnet test packages/dotnet/tests -c Release
       - run: dotnet pack packages/dotnet/src -c Release -o packages/dotnet/pack
+      - run: dotnet build packages/dotnet/hosting -c Release
+      - run: dotnet test packages/dotnet/hosting-tests -c Release
+      - run: dotnet pack packages/dotnet/hosting -c Release -o packages/dotnet/pack
       - run: dotnet build packages/dotnet/adapter -c Release -o packages/dotnet/adapter/out
 
   rust-sdk:

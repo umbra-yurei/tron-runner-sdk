@@ -27,12 +27,15 @@ GitHub Actions through trusted publishing and has no stored key.
    - `packages/typescript/package.json` (`version`)
    - `packages/python/src/tron_runner/_version.py` (`__version__`)
    - `packages/dotnet/src/Cruma.Tron.Runner.csproj` (`<Version>`)
+   - `packages/dotnet/hosting/Cruma.Tron.Runner.Hosting.csproj` (`<Version>`), released in lockstep with
+     `Cruma.Tron.Runner` from the same tag
    - `packages/go/version.go` (`SDKVersion`)
 5. Each registry accepts the artifact (nothing is uploaded):
    - `cd packages/rust && cargo publish --dry-run --locked`
    - `cd packages/typescript && npm pack --dry-run`
    - `cd packages/python && python -m build` (needs `pip install -e '.[dev]'`)
    - `dotnet pack packages/dotnet/src -c Release -o packages/dotnet/pack`
+   - `dotnet pack packages/dotnet/hosting -c Release -o packages/dotnet/pack`
 
 ## Publishing
 
@@ -52,7 +55,8 @@ Notes:
 
 - The Go module path is `github.com/umbra-yurei/tron-runner-sdk/packages/go`, so its tag carries the `packages/go/`
   prefix. Check it resolves: `go list -m github.com/umbra-yurei/tron-runner-sdk/packages/go@vX.Y.Z`.
-- The NuGet workflow refuses a tag that does not equal `v` plus the csproj `<Version>`. It needs the repository
+- The NuGet workflow packs and pushes both `Cruma.Tron.Runner` and `Cruma.Tron.Runner.Hosting`, and refuses a tag that
+  does not equal `v` plus the `<Version>` of both csprojs. It needs the repository
   variable `NUGET_USER` (the nuget.org profile name that owns the trusted-publishing policy) and the `nuget-release`
   environment, which only accepts `v*` tags. Every action in it is pinned to a full commit SHA because the
   organisation requires that; update the SHA and the version comment together.
