@@ -228,7 +228,7 @@ public sealed class OptionsTests : IAsyncLifetime
             .Where(type => type.IsDefined(typeof(TronJobAttribute), inherit: false))
             .ToHashSet();
         var registered = services.Where(d => d.ServiceType == typeof(TronJobRegistration))
-            .Select(d => ((TronJobRegistration)d.ImplementationInstance!).JobType)
+            .Select(d => ((TronJobRegistration)d.ImplementationInstance!).JobType!)
             .ToList();
         Assert.Equal(marked.Count, registered.Count);
         Assert.Equal(marked, registered.ToHashSet());
@@ -253,6 +253,159 @@ public sealed class OptionsTests : IAsyncLifetime
         await Task.Delay(100);
         Assert.Equal(0, tron.Connections);
     }
+}
+
+public sealed class DelegateJobTests : IAsyncLifetime
+{
+    private readonly string directory = Path.Combine(Path.GetTempPath(), "tron-hosting-delegate-" + Guid.NewGuid().ToString("N"));
+    private MockTron tron = null!;
+
+    public Task InitializeAsync() { tron = new MockTron(); return Task.CompletedTask; }
+    public async Task DisposeAsync() { await tron.DisposeAsync(); if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+
+    [Fact]
+    public async Task ParametersComeFromTheRunScopeAndAllReturnFormsAreSupported()
+    {
+        using var host = TestHost.Build(TestHost.Config(tron.Url, directory), _ => { });
+        var probes = new List<Guid>();
+        var contexts = new List<TronJobContext>();
+        var tokens = new List<CancellationToken>();
+        host.MapTronJob("task-outcome", "0 * * * * *", (TronJobContext context, Probe probe, CancellationToken token) =>
+        {
+            contexts.Add(context); probes.Add(probe.Id); tokens.Add(token); return Task.FromResult(Outcome.Ok("task outcome"));
+        });
+        host.MapTronJob("task", "0 * * * * *", (Func<Task>)(() => Task.CompletedTask));
+        host.MapTronJob("value-task-outcome", "0 * * * * *", (Func<ValueTask<Outcome>>)(() => ValueTask.FromResult(Outcome.Ok("value task outcome"))));
+        host.MapTronJob("value-task", "0 * * * * *", (Func<ValueTask>)(() => ValueTask.CompletedTask));
+        host.MapTronJob("outcome", "0 * * * * *", (Func<Outcome>)(() => Outcome.Ok("outcome")));
+        host.MapTronJob("void", "0 * * * * *", (Action)(() => { }));
+        await host.StartAsync();
+        var session = await tron.NextSessionAsync();
+
+        Assert.Equal("task outcome", (await session.RunAsync("task-outcome")).Outcome.Ok);
+        Assert.Equal("task outcome", (await session.RunAsync("task-outcome")).Outcome.Ok);
+        Assert.Equal("completed", (await session.RunAsync("task")).Outcome.Ok);
+        Assert.Equal("value task outcome", (await session.RunAsync("value-task-outcome")).Outcome.Ok);
+        Assert.Equal("completed", (await session.RunAsync("value-task")).Outcome.Ok);
+        Assert.Equal("outcome", (await session.RunAsync("outcome")).Outcome.Ok);
+        Assert.Equal("completed", (await session.RunAsync("void")).Outcome.Ok);
+        await host.StopAsync();
+
+        Assert.Equal(2, contexts.Count);
+        Assert.All(contexts, context => Assert.Equal("task-outcome", context.JobName));
+        Assert.NotEqual(probes[0], probes[1]);
+        Assert.All(tokens, token => Assert.True(token.CanBeCanceled));
+    }
+
+    [Fact]
+    public async Task InvalidParameterAndReturnTypesFailAtStartup()
+    {
+        using var host = TestHost.Build(TestHost.Config(tron.Url, directory), _ => { });
+        host.MapTronJob("bad-parameter", "0 * * * * *", (Func<Unregistered, Task>)(_ => Task.CompletedTask));
+        host.MapTronJob("bad-return", "0 * * * * *", (Func<int>)(() => 3));
+        var failure = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+        Assert.Contains(failure.Failures, message => message.Contains("cannot be resolved", StringComparison.Ordinal));
+        Assert.Contains(failure.Failures, message => message.Contains("return type", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ADelegateThatThrowsReportsErrWithItsMessage()
+    {
+        using var host = TestHost.Build(TestHost.Config(tron.Url, directory), _ => { });
+        host.MapTronJob("sync-throw", "0 * * * * *", (Action)(() => throw new InvalidOperationException("disk full")));
+        host.MapTronJob("async-throw", "0 * * * * *", (Func<Task<Outcome>>)(async () =>
+        {
+            await Task.Yield();
+            throw new TimeoutException("upstream timed out");
+        }));
+        host.MapTronJob("value-task-throw", "0 * * * * *", (Func<ValueTask>)(async () =>
+        {
+            await Task.Yield();
+            throw new ArgumentException("bad input");
+        }));
+        await host.StartAsync();
+        var session = await tron.NextSessionAsync();
+
+        var syncThrew = await session.RunAsync("sync-throw");
+        var asyncThrew = await session.RunAsync("async-throw");
+        var valueTaskThrew = await session.RunAsync("value-task-throw");
+        await host.StopAsync();
+
+        Assert.Null(syncThrew.Outcome.Ok);
+        Assert.Equal("disk full", syncThrew.Outcome.Err);
+        Assert.Equal("upstream timed out", asyncThrew.Outcome.Err);
+        Assert.Equal("bad input", valueTaskThrew.Outcome.Err);
+    }
+
+    [Fact]
+    public async Task ConfigurationOverridesWinOverADelegatesDeclaration()
+    {
+        using var host = TestHost.Build(
+            TestHost.Config(tron.Url, directory, ("Jobs:mapped:Cron", "0 15 6 * * 1-5"), ("Jobs:mapped:TimeZone", "America/New_York")),
+            _ => { });
+        host.MapTronJob(new TronJobAttribute("mapped") { Cron = "0 0 1 * * *", TimeZone = "Europe/Stockholm", Overlap = Overlap.Skip },
+            (Action)(() => { }));
+        host.MapTronJob("plain", "0 30 2 * * *", (Action)(() => { }));
+        await host.StartAsync();
+        var session = await tron.NextSessionAsync();
+        await host.StopAsync();
+
+        var mapped = session.Announcement.Jobs.Single(job => job.Name == "mapped");
+        Assert.Equal("mapped", mapped.HandlerKey);
+        Assert.Equal("0 15 6 * * 1-5", mapped.Cron);
+        Assert.Equal("America/New_York", mapped.TimeZone);
+        Assert.Equal(OverlapPolicyEnum.Skip, mapped.OverlapPolicy);
+        Assert.Equal("0 30 2 * * *", session.Announcement.Jobs.Single(job => job.Name == "plain").Cron);
+    }
+
+    [Fact]
+    public async Task ADelegateNamedLikeAClassJobFailsAtStartup()
+    {
+        using var host = TestHost.Build(TestHost.Config(tron.Url, directory), jobs => jobs.AddJob<EchoJob>());
+        host.MapTronJob("echo", "0 0 1 * * *", (Action)(() => { }));
+        var exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+        Assert.Contains(exception.Failures, failure => failure.Contains("job name 'echo' is used by more than one job", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DelegatesMappedAfterTheOptionsWereResolvedAreStillValidatedAtStartup()
+    {
+        using var host = TestHost.Build(TestHost.Config(tron.Url, directory), jobs => jobs.AddJob<EchoJob>());
+        // Something (a health check, app code) reads the options before the delegates are mapped. Both option caches then
+        // hold a value validated without the delegates, and neither ValidateOnStart nor the runner service validates again.
+        Assert.True(host.Services.GetRequiredService<IOptionsMonitor<TronRunnerOptions>>().CurrentValue.Enabled);
+        Assert.True(host.Services.GetRequiredService<IOptions<TronRunnerOptions>>().Value.Enabled);
+        host.MapTronJob("echo", "0 0 1 * * *", (Action)(() => { }));
+        host.MapTronJob("bad-parameter", "0 * * * * *", (Func<Unregistered, Task>)(_ => Task.CompletedTask));
+        host.MapTronJob("bad-return", "0 * * * * *", (Func<int>)(() => 3));
+
+        var failure = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+        Assert.Contains(failure.Failures, message => message.Contains("job name 'echo' is used by more than one job", StringComparison.Ordinal));
+        Assert.Contains(failure.Failures, message => message.Contains("cannot be resolved", StringComparison.Ordinal));
+        Assert.Contains(failure.Failures, message => message.Contains("return type", StringComparison.Ordinal));
+        Assert.Equal(0, tron.Connections);
+    }
+
+    [Fact]
+    public void MappingWithoutAddTronRunnerNamesTheMissingCall()
+    {
+        using var host = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true }).Build();
+        var failure = Assert.Throws<InvalidOperationException>(() => host.MapTronJob("job", "0 * * * * *", (Action)(() => { })));
+        Assert.Contains("AddTronRunner", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MappingAfterStartIsRejected()
+    {
+        using var host = TestHost.Build(TestHost.Config(tron.Url, directory), _ => { });
+        host.MapTronJob("before", "0 * * * * *", (Action)(() => { }));
+        await host.StartAsync();
+        Assert.Contains("before the host is started", Assert.Throws<InvalidOperationException>(() =>
+            host.MapTronJob("after", "0 * * * * *", (Action)(() => { }))).Message);
+        await host.StopAsync();
+    }
+
+    private sealed class Unregistered;
 }
 
 public sealed class RunnerHostingTests : IAsyncLifetime

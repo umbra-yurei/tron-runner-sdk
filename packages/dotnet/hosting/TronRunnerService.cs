@@ -21,7 +21,10 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
     internal const string RunnerLogCategory = "Cruma.Tron.Runner";
 
     private readonly TronRunnerOptions options;
-    private readonly IReadOnlyList<TronJobRegistration> jobs;
+    private readonly TronJobRegistry registry;
+    private readonly TronRunnerConfigurationPath path;
+    private readonly IServiceProviderIsService services;
+    private IReadOnlyList<TronJobRegistration> jobs = [];
     private readonly ISecretStore store;
     private readonly IServiceScopeFactory scopes;
     private readonly ILoggerFactory loggerFactory;
@@ -34,13 +37,17 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
 
     public TronRunnerService(
         IOptions<TronRunnerOptions> options,
-        IEnumerable<TronJobRegistration> jobs,
+        TronJobRegistry jobs,
         ISecretStore store,
         IServiceScopeFactory scopes,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        TronRunnerConfigurationPath path,
+        IServiceProviderIsService services)
     {
         this.options = options.Value;
-        this.jobs = jobs.ToList();
+        registry = jobs;
+        this.path = path;
+        this.services = services;
         this.store = store;
         this.scopes = scopes;
         this.loggerFactory = loggerFactory;
@@ -58,6 +65,15 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        // The options may have been validated before every delegate was mapped (anything resolving them between
+        // Build() and MapTronJob caches the result), so the final job list is checked again here.
+        jobs = registry.Freeze();
+        var failures = TronRunnerOptionsValidator.JobFailures(jobs, options, path, services);
+        if (failures.Count > 0)
+        {
+            throw new OptionsValidationException(Options.DefaultName, typeof(TronRunnerOptions), failures);
+        }
+
         background = Task.Run(() => RunAsync(stopping.Token), CancellationToken.None);
         return Task.CompletedTask;
     }
