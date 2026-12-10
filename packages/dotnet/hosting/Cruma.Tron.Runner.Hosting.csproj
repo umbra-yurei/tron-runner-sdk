@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Cruma.Tron.Runner.Hosting</RootNamespace>
+    <AssemblyName>Cruma.Tron.Runner.Hosting</AssemblyName>
+    <!-- Every public member is documented: a missing XML comment (CS1591) is an error here. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>Cruma.Tron.Runner.Hosting</PackageId>
+    <!-- Released in lockstep with Cruma.Tron.Runner: the same <Version>, the same tag (docs/RELEASING.md). -->
+    <Version>0.3.0</Version>
+    <Authors>Cruma</Authors>
+    <Description>Generic Host and ASP.NET Core integration for the Tron runner SDK: AddTronRunner binds options from configuration, runs the runner as a hosted service, and resolves [TronJob] classes from a DI scope per run.</Description>
+    <PackageTags>tron;scheduler;runner;worker;hosting;dependency-injection;aspnetcore</PackageTags>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/umbra-yurei/tron-runner-sdk</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/umbra-yurei/tron-runner-sdk</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/Cruma.Tron.Runner.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cruma.Tron.Runner.Hosting.Tests" />
+  </ItemGroup>
+</Project>
