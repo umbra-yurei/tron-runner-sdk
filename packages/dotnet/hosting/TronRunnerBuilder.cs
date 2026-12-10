@@ -64,6 +64,6 @@ public sealed class TronRunnerBuilder
         }
 
         Services.AddSingleton(registration);
-        Services.TryAddScoped(registration.JobType);
+        Services.TryAddScoped(registration.JobType!);
     }
 }

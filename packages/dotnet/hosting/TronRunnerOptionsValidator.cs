@@ -12,7 +12,7 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
 {
     private static readonly string[] Schemes = [Uri.UriSchemeHttp, Uri.UriSchemeHttps, Uri.UriSchemeWs, Uri.UriSchemeWss];
 
-    private readonly IReadOnlyList<TronJobRegistration> jobs;
+    private readonly TronJobRegistry jobs;
     private readonly bool customSecretStore;
     private readonly TronRunnerConfigurationPath path;
     private readonly IServiceProviderIsService services;
@@ -23,7 +23,7 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
         TronRunnerConfigurationPath path,
         IServiceProviderIsService services)
     {
-        this.jobs = jobs.ToList();
+        this.jobs = jobs;
         this.customSecretStore = customSecretStore.Any();
         this.path = path;
         this.services = services;
@@ -61,6 +61,21 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
             failures.Add($"{path.Key(nameof(options.SecretDirectory))} is required unless AddTronSecretStore registers another store");
         }
 
+        failures.AddRange(JobFailures(jobs.Snapshot(), options, path, services));
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+
+    /// <summary>
+    /// What is wrong with <paramref name="jobs"/> under <paramref name="options"/>. The runner service runs this again
+    /// on the frozen job list when it starts, so a delegate mapped after the options were first resolved is checked too.
+    /// </summary>
+    internal static IReadOnlyList<string> JobFailures(
+        IReadOnlyList<TronJobRegistration> jobs,
+        TronRunnerOptions options,
+        TronRunnerConfigurationPath path,
+        IServiceProviderIsService services)
+    {
+        var failures = new List<string>();
         if (jobs.Count > JobDeclaration.MaxPerRunner)
         {
             failures.Add($"{jobs.Count} jobs are registered; Tron takes at most {JobDeclaration.MaxPerRunner} per runner");
@@ -68,8 +83,8 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
 
         foreach (var duplicate in jobs.GroupBy(job => job.Name, StringComparer.Ordinal).Where(group => group.Count() > 1))
         {
-            var types = string.Join(", ", duplicate.Select(job => job.JobType == typeof(Delegate) ? "delegate" : job.JobType.FullName));
-            var kind = duplicate.All(job => job.JobType != typeof(Delegate)) ? "class" : "job";
+            var types = string.Join(", ", duplicate.Select(job => job.Implementation));
+            var kind = duplicate.All(job => job.JobType is not null) ? "class" : "job";
             failures.Add($"job name '{duplicate.Key}' is used by more than one {kind} ({types})");
         }
 
@@ -79,7 +94,7 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
             failures.AddRange(job.Attribute.Problems());
             if (job.EffectiveCron(options) is null)
             {
-                failures.Add($"job '{job.Name}' has no cron: set Cron on its [TronJob] or {JobKey(job.Name, nameof(TronJobOverride.Cron))}");
+                failures.Add($"job '{job.Name}' has no cron: set Cron on its [TronJob] or {JobKey(path, job.Name, nameof(TronJobOverride.Cron))}");
             }
 
             if (job.Attribute.TimeZone is { } attributeZone && !IsIanaZone(attributeZone))
@@ -89,7 +104,7 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
 
             if (job.OverrideFrom(options)?.TimeZone is { } overrideZone && !IsIanaZone(overrideZone))
             {
-                failures.Add($"job '{job.Name}': {JobKey(job.Name, nameof(TronJobOverride.TimeZone))} '{overrideZone}' is not a known IANA time zone");
+                failures.Add($"job '{job.Name}': {JobKey(path, job.Name, nameof(TronJobOverride.TimeZone))} '{overrideZone}' is not a known IANA time zone");
             }
         }
 
@@ -99,10 +114,11 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
             failures.Add($"{path.Key(nameof(options.Jobs))}:{unknown} names no registered job");
         }
 
-        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+        return failures;
     }
 
-    private string JobKey(string job, string setting) => $"{path.Key(nameof(TronRunnerOptions.Jobs))}:{job}:{setting}";
+    private static string JobKey(TronRunnerConfigurationPath path, string job, string setting) =>
+        $"{path.Key(nameof(TronRunnerOptions.Jobs))}:{job}:{setting}";
 
     /// <summary>An IANA name of a zone this machine knows; Windows zone ids are refused, because Tron reads IANA names.</summary>
     internal static bool IsIanaZone(string id) =>

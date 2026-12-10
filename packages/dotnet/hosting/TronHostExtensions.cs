@@ -28,19 +28,57 @@ public static class TronHostExtensions
             throw new ArgumentException("the job name must not be empty", nameof(declaration));
         }
 
-        var registration = new TronJobRegistration(declaration, DelegateBinding.Create(handler));
-        host.Services.GetRequiredService<TronJobRegistry>().Add(registration);
+        var registry = host.Services.GetService<TronJobRegistry>()
+            ?? throw new InvalidOperationException("MapTronJob needs services.AddTronRunner(...) to be called before the host is built");
+        registry.Add(new TronJobRegistration(declaration, DelegateBinding.Create(handler)));
         return host;
     }
 }
 
-internal sealed class TronJobRegistry : IEnumerable<TronJobRegistration>
+/// <summary>
+/// Every job of the runner: the classes registered on <see cref="TronRunnerBuilder"/> plus the delegates mapped with
+/// <see cref="TronHostExtensions.MapTronJob(IHost, TronJobAttribute, Delegate)"/>. The runner service freezes it when it
+/// starts, so a job mapped later is refused instead of silently left out.
+/// </summary>
+internal sealed class TronJobRegistry
 {
+    private readonly object gate = new();
     private readonly List<TronJobRegistration> jobs;
+    private bool frozen;
+
     public TronJobRegistry(IEnumerable<TronJobRegistration> jobs) => this.jobs = jobs.ToList();
-    internal void Add(TronJobRegistration job) => jobs.Add(job);
-    public IEnumerator<TronJobRegistration> GetEnumerator() => jobs.GetEnumerator();
-    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+    internal void Add(TronJobRegistration job)
+    {
+        lock (gate)
+        {
+            if (frozen)
+            {
+                throw new InvalidOperationException("Tron jobs must be mapped before the host is started");
+            }
+
+            jobs.Add(job);
+        }
+    }
+
+    /// <summary>The jobs registered so far.</summary>
+    internal IReadOnlyList<TronJobRegistration> Snapshot()
+    {
+        lock (gate)
+        {
+            return jobs.ToList();
+        }
+    }
+
+    /// <summary>The final set of jobs; any later <see cref="Add"/> throws.</summary>
+    internal IReadOnlyList<TronJobRegistration> Freeze()
+    {
+        lock (gate)
+        {
+            frozen = true;
+            return jobs.ToList();
+        }
+    }
 }
 
 internal sealed class DelegateBinding

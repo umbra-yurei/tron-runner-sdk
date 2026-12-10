@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cruma.Tron.Runner.Hosting;
 
-/// <summary>One job class registered with the runner, and how a delivery for it is run.</summary>
+/// <summary>One job (a class or a mapped delegate) registered with the runner, and how a delivery for it is run.</summary>
 internal sealed class TronJobRegistration
 {
     /// <summary>The <see cref="Outcome.Ok"/> message of an <see cref="IPlainTronJob"/> that finished.</summary>
@@ -19,7 +19,6 @@ internal sealed class TronJobRegistration
 
     internal TronJobRegistration(TronJobAttribute attribute, DelegateBinding binding)
     {
-        JobType = typeof(Delegate);
         Attribute = attribute;
         run = binding.RunAsync;
         Problems = binding.Problems;
@@ -27,7 +26,11 @@ internal sealed class TronJobRegistration
 
     private readonly Func<IServiceProvider, TronJobContext, CancellationToken, ValueTask<Outcome>> run;
 
-    internal Type JobType { get; }
+    /// <summary>The job class, or <see langword="null"/> for a delegate mapped with <c>MapTronJob</c>.</summary>
+    internal Type? JobType { get; }
+
+    /// <summary>How validation messages name this job's implementation.</summary>
+    internal string Implementation => JobType?.FullName ?? "delegate";
 
     internal TronJobAttribute Attribute { get; }
 
