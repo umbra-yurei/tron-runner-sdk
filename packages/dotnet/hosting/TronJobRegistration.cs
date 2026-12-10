@@ -14,13 +14,26 @@ internal sealed class TronJobRegistration
     {
         JobType = jobType;
         Attribute = attribute;
+        run = RunClassAsync;
     }
+
+    internal TronJobRegistration(TronJobAttribute attribute, DelegateBinding binding)
+    {
+        JobType = typeof(Delegate);
+        Attribute = attribute;
+        run = binding.RunAsync;
+        Problems = binding.Problems;
+    }
+
+    private readonly Func<IServiceProvider, TronJobContext, CancellationToken, ValueTask<Outcome>> run;
 
     internal Type JobType { get; }
 
     internal TronJobAttribute Attribute { get; }
 
     internal string Name => Attribute.Name;
+
+    internal Func<IServiceProviderIsService, IEnumerable<string>> Problems { get; } = _ => [];
 
     /// <summary>The registration for <paramref name="jobType"/>, or why it cannot be a job.</summary>
     internal static TronJobRegistration For(Type jobType)
@@ -78,17 +91,7 @@ internal sealed class TronJobRegistration
         };
         try
         {
-            var job = scope.ServiceProvider.GetRequiredService(JobType);
-            switch (job)
-            {
-                case ITronJob withOutcome:
-                    return await withOutcome.RunAsync(context, cancellationToken).ConfigureAwait(false);
-                case IPlainTronJob plain:
-                    await plain.RunAsync(context, cancellationToken).ConfigureAwait(false);
-                    return Outcome.Ok(PlainJobCompletedMessage);
-                default:
-                    throw new InvalidOperationException($"{JobType} resolved to {job.GetType()}, which is not a Tron job");
-            }
+            return await run(scope.ServiceProvider, context, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -96,6 +99,21 @@ internal sealed class TronJobRegistration
             return Outcome.Err(string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message);
         }
     };
+
+    private async ValueTask<Outcome> RunClassAsync(IServiceProvider services, TronJobContext context, CancellationToken cancellationToken)
+    {
+        var job = services.GetRequiredService(JobType!);
+        switch (job)
+        {
+            case ITronJob withOutcome:
+                return await withOutcome.RunAsync(context, cancellationToken).ConfigureAwait(false);
+            case IPlainTronJob plain:
+                await plain.RunAsync(context, cancellationToken).ConfigureAwait(false);
+                return Outcome.Ok(PlainJobCompletedMessage);
+            default:
+                throw new InvalidOperationException($"{JobType} resolved to {job.GetType()}, which is not a Tron job");
+        }
+    }
 
     private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

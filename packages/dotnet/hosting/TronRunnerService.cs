@@ -34,7 +34,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
 
     public TronRunnerService(
         IOptions<TronRunnerOptions> options,
-        IEnumerable<TronJobRegistration> jobs,
+        TronJobRegistry jobs,
         ISecretStore store,
         IServiceScopeFactory scopes,
         ILoggerFactory loggerFactory)

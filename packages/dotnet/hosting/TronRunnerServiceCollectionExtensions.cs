@@ -23,6 +23,7 @@ public static class TronRunnerServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddOptions<TronRunnerOptions>().Bind(configuration).ValidateOnStart();
+        services.TryAddSingleton<TronJobRegistry>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<TronRunnerOptions>, TronRunnerOptionsValidator>());
         services.TryAddSingleton(new TronRunnerConfigurationPath(configuration is IConfigurationSection section ? section.Path : string.Empty));
 

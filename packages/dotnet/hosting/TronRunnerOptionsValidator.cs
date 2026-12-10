@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Cruma.Tron.Runner.Hosting;
 
@@ -14,15 +15,18 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
     private readonly IReadOnlyList<TronJobRegistration> jobs;
     private readonly bool customSecretStore;
     private readonly TronRunnerConfigurationPath path;
+    private readonly IServiceProviderIsService services;
 
     public TronRunnerOptionsValidator(
-        IEnumerable<TronJobRegistration> jobs,
+        TronJobRegistry jobs,
         IEnumerable<TronCustomSecretStore> customSecretStore,
-        TronRunnerConfigurationPath path)
+        TronRunnerConfigurationPath path,
+        IServiceProviderIsService services)
     {
         this.jobs = jobs.ToList();
         this.customSecretStore = customSecretStore.Any();
         this.path = path;
+        this.services = services;
     }
 
     public ValidateOptionsResult Validate(string? name, TronRunnerOptions options)
@@ -64,12 +68,14 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
 
         foreach (var duplicate in jobs.GroupBy(job => job.Name, StringComparer.Ordinal).Where(group => group.Count() > 1))
         {
-            var types = string.Join(", ", duplicate.Select(job => job.JobType.FullName));
-            failures.Add($"job name '{duplicate.Key}' is used by more than one class ({types})");
+            var types = string.Join(", ", duplicate.Select(job => job.JobType == typeof(Delegate) ? "delegate" : job.JobType.FullName));
+            var kind = duplicate.All(job => job.JobType != typeof(Delegate)) ? "class" : "job";
+            failures.Add($"job name '{duplicate.Key}' is used by more than one {kind} ({types})");
         }
 
         foreach (var job in jobs)
         {
+            failures.AddRange(job.Problems(services));
             failures.AddRange(job.Attribute.Problems());
             if (job.EffectiveCron(options) is null)
             {

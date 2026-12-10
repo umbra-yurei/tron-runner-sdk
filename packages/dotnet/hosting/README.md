@@ -17,6 +17,18 @@ public sealed class SendReportJob(IReportService reports) : ITronJob
 }
 ```
 
+Delegate jobs can be mapped on the built host (or `WebApplication`) before it starts. Parameters other than the run
+context and token are resolved from the delivery's DI scope:
+
+```csharp
+app.MapTronJob("send-report", "0 30 5 * * *",
+    async (TronJobContext context, IReportService reports, CancellationToken cancellationToken) =>
+    {
+        await reports.SendAsync(context.ScheduledFor, cancellationToken);
+        return Outcome.Ok("sent");
+    });
+```
+
 `Tron` configuration: `Url`, `WorkerKey`, `SecretDirectory`, and optionally `Enabled` (default `true`), `Labels`,
 `ConcurrencyCapacity` (default 1), `DisplayName` and `Jobs:<name>:Cron` / `Jobs:<name>:TimeZone` overrides. The options
 are validated when the host starts. The runner connects in the background, resolves each job from a fresh DI scope per
