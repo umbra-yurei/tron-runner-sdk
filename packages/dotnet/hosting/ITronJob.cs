@@ -42,13 +42,13 @@ public sealed class TronJobContext
     public Guid JobId { get; init; }
 
     /// <summary>The job's name.</summary>
-    public string JobName { get; init; } = string.Empty;
+    public string JobName { get; set; } = string.Empty;
 
     /// <summary>When the run was due.</summary>
     public DateTimeOffset ScheduledFor { get; init; }
 
     /// <summary>The DI scope created for this run; it is disposed when the run ends.</summary>
-    public IServiceProvider Services { get; init; } = EmptyServices.Instance;
+    public IServiceProvider Services { get; set; } = EmptyServices.Instance;
 
     private sealed class EmptyServices : IServiceProvider
     {

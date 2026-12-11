@@ -29,6 +29,17 @@ app.MapTronJob("send-report", "0 30 5 * * *",
     });
 ```
 
+Filters wrap every class and delegate job in registration order. They are resolved from the run's DI scope and may
+short-circuit, translate exceptions, or establish ambient state:
+
+```csharp
+builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
+    .UseJobFilter<TenantFilter>();
+```
+
+`new TronJobInvoker(app)` runs a named job through the same scope, filters, and exception mapping without connecting
+to Tron. Pass a `TronJobContext` object initializer to seed a run id or scheduled time in tests.
+
 `Tron` configuration: `Url`, `WorkerKey`, `SecretDirectory`, and optionally `Enabled` (default `true`), `Labels`,
 `ConcurrencyCapacity` (default 1), `DisplayName` and `Jobs:<name>:Cron` / `Jobs:<name>:TimeZone` overrides. The options
 are validated when the host starts. The runner connects in the background, resolves each job from a fresh DI scope per
