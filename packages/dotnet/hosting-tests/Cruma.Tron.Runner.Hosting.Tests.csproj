@@ -14,6 +14,10 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The one shared cron fixture, copied (never symlinked) into the test output; CronFixture reads it from there. -->
+    <None Include="../../../conformance/cron/cases.json" Link="conformance/cron/cases.json" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../hosting/Cruma.Tron.Runner.Hosting.csproj" />
   </ItemGroup>
 </Project>

@@ -5,8 +5,8 @@ namespace Cruma.Tron.Runner.Hosting;
 
 /// <summary>
 /// Checks the runner's options and its registered jobs at startup, before any connection. Tron still validates the
-/// declarations it receives; this catches what can be known locally. Full cron grammar is left to Tron here: only an
-/// empty cron is refused.
+/// declarations it receives; this catches what can be known locally, including every effective cron expression,
+/// checked against Tron's cron grammar (<see cref="TronCronGrammar"/>).
 /// </summary>
 internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOptions>
 {
@@ -92,9 +92,14 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
         {
             failures.AddRange(job.Problems(services));
             failures.AddRange(job.Attribute.Problems());
-            if (job.EffectiveCron(options) is null)
+            if (job.EffectiveCron(options) is not { } cron)
             {
                 failures.Add($"job '{job.Name}' has no cron: set Cron on its [TronJob] or {JobKey(path, job.Name, nameof(TronJobOverride.Cron))}");
+            }
+            else if (!TronCronGrammar.IsValid(cron))
+            {
+                var source = cron == job.OverrideFrom(options)?.Cron ? JobKey(path, job.Name, nameof(TronJobOverride.Cron)) : "[TronJob] Cron";
+                failures.Add($"job '{job.Name}': {source} '{cron}' is not a cron expression Tron accepts (six fields, seconds first, and an optional year)");
             }
 
             if (job.Attribute.TimeZone is { } attributeZone && !IsIanaZone(attributeZone))
