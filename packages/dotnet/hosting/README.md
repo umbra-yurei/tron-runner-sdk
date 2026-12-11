@@ -33,3 +33,10 @@ app.MapTronJob("send-report", "0 30 5 * * *",
 `ConcurrencyCapacity` (default 1), `DisplayName` and `Jobs:<name>:Cron` / `Jobs:<name>:TimeZone` overrides. The options
 are validated when the host starts. The runner connects in the background, resolves each job from a fresh DI scope per
 run, reports runs an earlier process left unreported, and finishes in-flight runs on shutdown.
+
+Every job's cron (the `Jobs:<name>:Cron` override if set, otherwise the attribute's) is checked against Tron's cron
+grammar when the host starts, before the runner connects: six fields starting with seconds plus an optional year,
+day of week 1 (Sunday) to 7 (Saturday), `?` only in the day fields, no `L`, `W` or `#`. An expression Tron would refuse
+fails startup with an `OptionsValidationException` naming the job and the expression, for example
+`job 'send-report': Tron:Jobs:send-report:Cron '0 30 5 * *' is not a cron expression Tron accepts`. This check fails fast;
+Tron remains the authority and still validates every declaration it receives.
