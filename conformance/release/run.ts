@@ -63,7 +63,7 @@ async function assertArchiveIsExtractable(steps: Steps, archive: string): Promis
   const problems: string[] = [];
   for (const line of listing) {
     const link = line.startsWith("l") || line.startsWith("h");
-    const path = line.replace(/^\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+/, "").split(" -> ")[0].replace(/\/$/, "");
+    const path = line.replace(/^\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+/, "").split(" -> ")[0]!.replace(/\/$/, "");
     if (seen.has(path)) problems.push(`duplicate path ${path}`);
     seen.add(path);
     if (link) problems.push(`link ${line.split(/\s+/).slice(5).join(" ")}: the release tree must hold regular files only`);
