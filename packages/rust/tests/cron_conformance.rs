@@ -13,7 +13,11 @@ struct CronCase {
 
 #[test]
 fn cron_cases_match_trons_parser() {
-    let cases: Vec<CronCase> = serde_json::from_str(include_str!("cron_cases.json")).expect("cron conformance fixture must be valid JSON");
+    // The one shared fixture, read from the repository root. It is not symlinked or copied into this package: the release archive
+    // must not carry links, and the fixture has a single source of truth.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/cron/cases.json");
+    let fixture = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("cannot read the shared cron fixture {}: {error}", path.display()));
+    let cases: Vec<CronCase> = serde_json::from_str(&fixture).expect("cron conformance fixture must be valid JSON");
 
     assert!(!cases.is_empty(), "cron conformance fixture must not be empty");
 
