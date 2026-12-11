@@ -48,7 +48,11 @@ handler as usual; no job is created.
 tag. `services.AddTronRunner(configuration.GetSection("Tron"))` binds and validates the runner's options at startup,
 runs the runner as a hosted service that connects in the background, reports deliveries an earlier process left
 unreported and finishes in-flight runs on shutdown, and declares `[TronJob]` classes (`ITronJob` or `IPlainTronJob`)
-that are resolved from a fresh DI scope for every run. `Tron:Enabled=false` turns the runner off without code changes.
+that are resolved from a fresh DI scope for every run. `app.MapTronJob(name, cron, delegate)` declares a job from a
+delegate whose other parameters come from the run's DI scope. Every job's effective cron (a `Tron:Jobs:<name>:Cron`
+override, else the attribute's) is checked against Tron's cron grammar at startup, and an expression Tron would refuse
+fails startup with an `OptionsValidationException`. `Tron:Enabled=false` turns the runner off without code changes. A
+runnable ASP.NET Core sample is in `examples/dotnet/aspnetcore-worker/`.
 
 The runner protocol stays v1 and the AsyncAPI document 0.1.0. Every adapter passes the declaration conformance cases;
 the release gate ran against Tron main at `1851ba6`, the Tron the next production release ships.

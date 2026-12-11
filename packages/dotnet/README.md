@@ -6,6 +6,12 @@ result as `Outcome.Ok(...)` or `Outcome.Err(...)`.
 
 Protocol messages are generated from Tron's published AsyncAPI document; the SDK holds no hand-written wire model.
 
+For ASP.NET Core or any Generic Host app, use [`Cruma.Tron.Runner.Hosting`](https://www.nuget.org/packages/Cruma.Tron.Runner.Hosting)
+(`dotnet add package Cruma.Tron.Runner.Hosting`): `AddTronRunner` binds the runner's options from configuration, runs it
+as a hosted service and resolves `[TronJob]` classes and `MapTronJob` delegates from dependency injection. The runnable
+[ASP.NET Core worker sample](https://github.com/umbra-yurei/tron-runner-sdk/tree/main/examples/dotnet/aspnetcore-worker) shows both, with an `appsettings.json`.
+The rest of this README covers `RunnerClient`, which the hosting package builds on.
+
 <!-- tron-runner-example:start -->
 ```csharp
 using Cruma.Tron.Runner;
