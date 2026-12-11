@@ -491,7 +491,9 @@ async fn readme_declaration_example() -> Result<(), Box<dyn std::error::Error>> 
         .notifications([NotificationEvent::Failed, NotificationEvent::Missed], None);
     let runner = Runner::builder(endpoint, std::env::var("TRON_WORKER_KEY")?)
         .secret_store(FileSecretStore::new(std::env::var("TRON_SECRET_DIR")?)?)
-        .on_job("send-report", nightly, |job| async move { Ok(format!("sent the report for {}", job.job_name)) })
+        .on_job("send-report", nightly, |job| async move {
+            Ok(format!("sent the report for {}", job.job_name))
+        })
         .on("ad-hoc", |_| async { Ok("ran".to_owned()) }) // a handler without a declaration, exactly as before
         .connect()
         .await?;
@@ -517,7 +519,10 @@ fn the_readme_shows_the_declaration_example_exactly_as_tested() {
     let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let readme = std::fs::read_to_string(package.join("README.md")).unwrap();
     let start = readme.find(START).expect("README.md has no declaration example block") + START.len();
-    let end = start + readme[start..].find(END).expect("README.md's declaration example block is not closed");
+    let end = start
+        + readme[start..]
+            .find(END)
+            .expect("README.md's declaration example block is not closed");
 
     let source = std::fs::read_to_string(package.join("tests/declarations.rs")).unwrap();
     let lines: Vec<&str> = source.lines().collect();
@@ -530,6 +535,9 @@ fn the_readme_shows_the_declaration_example_exactly_as_tested() {
         .map(|line| line.len() - line.trim_start().len())
         .min()
         .unwrap();
-    let tested: String = region.iter().map(|line| format!("{}\n", line.get(indent..).unwrap_or(""))).collect();
+    let tested: String = region
+        .iter()
+        .map(|line| format!("{}\n", line.get(indent..).unwrap_or("")))
+        .collect();
     assert_eq!(&readme[start..end], tested);
 }
