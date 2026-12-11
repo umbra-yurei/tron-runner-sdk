@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Convert } from "../../packages/typescript/src/generated/protocol.ts";
 import { stageDotnet, stageGo, stagePython, stageRust, stageTypeScript } from "./artifacts.ts";
+import { assertArchiveIsExtractable } from "./archive-check.ts";
 import { Steps } from "./exec.ts";
 import { TRON_PIN } from "./pin.ts";
 import { createCertificates, startTerminator } from "./tls.ts";
@@ -56,21 +57,6 @@ async function releaseCommit(steps: Steps): Promise<string> {
   return (await steps.run("git-rev-parse", ["git", "-C", repoRoot, "rev-parse", "--verify", `${ref ?? "HEAD"}^{commit}`])).trim();
 }
 
-/** Fails with the offending paths, instead of a bare tar error, when the release archive has duplicate entries or links. */
-async function assertArchiveIsExtractable(steps: Steps, archive: string): Promise<void> {
-  const listing = (await steps.run("tree-list", ["tar", "-tvf", archive])).split("\n").filter((line) => line !== "");
-  const seen = new Set<string>();
-  const problems: string[] = [];
-  for (const line of listing) {
-    const link = line.startsWith("l") || line.startsWith("h");
-    const path = line.replace(/^\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+/, "").split(" -> ")[0]!.replace(/\/$/, "");
-    if (seen.has(path)) problems.push(`duplicate path ${path}`);
-    seen.add(path);
-    if (link) problems.push(`link ${line.split(/\s+/).slice(5).join(" ")}: the release tree must hold regular files only`);
-  }
-  if (problems.length > 0) throw new Error(`the release archive cannot be extracted reliably:\n${problems.join("\n")}`);
-}
-
 async function runHarness(args: string[], environment: NodeJS.ProcessEnv): Promise<number> {
   const child = spawn(process.execPath, [join(repoRoot, "conformance/run.ts"), ...args], { cwd: repoRoot, env: { ...process.env, ...environment }, stdio: "inherit" });
   return await new Promise<number>((resolveCode, reject) => {
@@ -91,7 +77,7 @@ async function main(runId: string, work: string): Promise<number> {
   const tree = join(work, "tree");
   mkdirSync(tree);
   await steps.run("tree-archive", ["git", "-C", repoRoot, "archive", "--format=tar", "-o", join(work, "tree.tar"), commit]);
-  await assertArchiveIsExtractable(steps, join(work, "tree.tar"));
+  await assertArchiveIsExtractable(join(work, "tree.tar"));
   await steps.run("tree-extract", ["tar", "-xf", join(work, "tree.tar"), "-C", tree]);
 
   // Everything slow and independent runs at once: the Tron image, the certificates and each SDK's pack-and-build.
