@@ -13,6 +13,18 @@ public sealed class TronRunnerBuilder
     public IServiceCollection Services { get; }
 
     /// <summary>
+    /// Adds a filter around every job run. Filters are resolved from the run's DI scope and wrap jobs in registration
+    /// order, so the first registered filter is the outermost.
+    /// </summary>
+    public TronRunnerBuilder UseJobFilter<TFilter>()
+        where TFilter : class, ITronJobFilter
+    {
+        Services.TryAddScoped<TFilter>();
+        Services.AddScoped<ITronJobFilter>(provider => provider.GetRequiredService<TFilter>());
+        return this;
+    }
+
+    /// <summary>
     /// Registers <typeparamref name="TJob"/>, a class marked with <see cref="TronJobAttribute"/> that implements
     /// <see cref="ITronJob"/> or <see cref="IPlainTronJob"/>. It is registered as a scoped service and resolved once per
     /// run. Registering the same class again is ignored.

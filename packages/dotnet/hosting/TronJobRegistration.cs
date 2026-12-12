@@ -81,8 +81,6 @@ internal sealed class TronJobRegistration
     /// <summary>A handler that runs each delivery in its own DI scope with this job resolved inside it.</summary>
     internal RunnerHandler Handler(IServiceScopeFactory scopes, ILogger logger) => async (delivery, cancellationToken) =>
     {
-        using var logScope = logger.BeginScope(new TronRunLogScope(delivery.JobName, delivery.RunId));
-        await using var scope = scopes.CreateAsyncScope();
         var context = new TronJobContext
         {
             DeliveryId = delivery.DeliveryId,
@@ -90,18 +88,37 @@ internal sealed class TronJobRegistration
             JobId = delivery.JobId,
             JobName = delivery.JobName,
             ScheduledFor = delivery.ScheduledFor,
-            Services = scope.ServiceProvider,
         };
+        return await InvokeAsync(scopes, logger, context, cancellationToken).ConfigureAwait(false);
+    };
+
+    /// <summary>Runs this job through the production scope, filters and exception boundary.</summary>
+    internal async Task<Outcome> InvokeAsync(
+        IServiceScopeFactory scopes,
+        ILogger logger,
+        TronJobContext context,
+        CancellationToken cancellationToken)
+    {
+        using var logScope = logger.BeginScope(new TronRunLogScope(context.JobName, context.RunId));
+        await using var scope = scopes.CreateAsyncScope();
+        context.Services = scope.ServiceProvider;
         try
         {
-            return await run(scope.ServiceProvider, context, cancellationToken).ConfigureAwait(false);
+            TronJobDelegate pipeline = (ctx, token) => run(scope.ServiceProvider, ctx, token).AsTask();
+            foreach (var filter in scope.ServiceProvider.GetServices<ITronJobFilter>().Reverse())
+            {
+                var next = pipeline;
+                pipeline = (ctx, token) => filter.InvokeAsync(ctx, next, token);
+            }
+
+            return await pipeline(context, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            logger.LogError(ex, "job {JobName} failed in run {RunId}", delivery.JobName, delivery.RunId);
+            logger.LogError(ex, "job {JobName} failed in run {RunId}", context.JobName, context.RunId);
             return Outcome.Err(string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message);
         }
-    };
+    }
 
     private async ValueTask<Outcome> RunClassAsync(IServiceProvider services, TronJobContext context, CancellationToken cancellationToken)
     {
