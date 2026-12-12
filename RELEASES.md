@@ -50,6 +50,11 @@ runs the runner as a hosted service that connects in the background, reports del
 unreported and finishes in-flight runs on shutdown, and declares `[TronJob]` classes (`ITronJob` or `IPlainTronJob`)
 that are resolved from a fresh DI scope for every run. `Tron:Enabled=false` turns the runner off without code changes.
 
+`Cruma.Tron.Runner` also gains connection state, for health checks: `RunnerClient.IsConnected` is `true` while a
+session is announced and `false` while reconnecting, and `RunnerClient.SessionLost` is raised with the session id when
+an announced session drops, before the runner reconnects. Stopping or disposing the runner raises no `SessionLost`.
+Both are additive; existing callers see no change.
+
 The runner protocol stays v1 and the AsyncAPI document 0.1.0. Every adapter passes the declaration conformance cases;
 the release gate ran against Tron main at `1851ba6`, the Tron the next production release ships.
 

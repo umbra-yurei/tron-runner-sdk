@@ -44,6 +44,9 @@ await runner.StopAsync(); // finish in-flight work, report it, then close
   `InsecureSecretDirectoryException` (the SDK never changes permissions on a directory it did not create).
 - Typed refusals: `AcceptRefusedException`, `ReportRejectedException`, `ConnectFailedException`,
   `ProtocolViolationException`.
+- Connection state: `IsConnected` is `true` while a session is announced and `false` before `ConnectAsync`
+  completes, while reconnecting and once stopped. `SessionLost` (with the session id) is raised when an announced
+  session drops, before the reconnect that ends in the next `SessionStarted`; stopping or disposing raises nothing.
 
 Routing: register one handler per key with `Handle(key, handler)`; each `work` frame names the handler it was
 dispatched for (`HandlerKey`) and the SDK runs that handler. A delivery whose key has no registered handler is not
