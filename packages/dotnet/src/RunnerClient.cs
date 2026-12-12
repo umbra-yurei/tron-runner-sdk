@@ -38,6 +38,7 @@ public sealed class RunnerClient : IAsyncDisposable
     private bool started;
     private volatile bool stopping;
     private bool connectedOnce;
+    private volatile bool connected;
     private TimeSpan reconnectDelay;
     private readonly IReadOnlyList<string>? labels;
 
@@ -69,6 +70,22 @@ public sealed class RunnerClient : IAsyncDisposable
 
     /// <summary>A new session was established and announced (also after every reconnect).</summary>
     public event Action<Guid>? SessionStarted;
+
+    /// <summary>
+    /// An established session was lost: the connection dropped or Tron closed it after the runner was announced. Raised
+    /// with that session's id, after <see cref="IsConnected"/> turned <see langword="false"/> and before the runner
+    /// reconnects; the next <see cref="SessionStarted"/> marks the reconnect. Not raised when the session ends because
+    /// of <see cref="StopAsync"/> or <see cref="DisposeAsync"/>, nor for a connection that never got announced.
+    /// </summary>
+    public event Action<Guid>? SessionLost;
+
+    /// <summary>
+    /// <see langword="true"/> while a session is established and announced, so Tron can push work to this runner;
+    /// <see langword="false"/> before <see cref="ConnectAsync"/> completes, while reconnecting after
+    /// <see cref="SessionLost"/>, and once stopped or disposed. Already <see langword="true"/> when
+    /// <see cref="SessionStarted"/> is raised.
+    /// </summary>
+    public bool IsConnected => connected;
 
     /// <summary>Tron accepted a delivery and its secret was persisted; the handler is about to run.</summary>
     public event Action<Guid>? DeliveryAccepted;
@@ -336,6 +353,16 @@ public sealed class RunnerClient : IAsyncDisposable
                 finally
                 {
                     Retire(session);
+                    if (session.Announced)
+                    {
+                        connected = false;
+                        // A session ended by StopAsync or DisposeAsync was not lost.
+                        if (!token.IsCancellationRequested)
+                        {
+                            Raise(SessionLost, session.Id);
+                        }
+                    }
+
                     await CloseQuietlyAsync(socket).ConfigureAwait(false);
                 }
 
@@ -452,6 +479,7 @@ public sealed class RunnerClient : IAsyncDisposable
                 session.Announced = true;
                 connectedOnce = true;
                 reconnectDelay = options.ReconnectInitialDelay;
+                connected = true;
                 Publish(session);
                 Raise(SessionStarted, session.Id);
                 firstOutcome.TrySetResult();
