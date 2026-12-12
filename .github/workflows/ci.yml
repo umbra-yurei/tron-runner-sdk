@@ -100,6 +100,8 @@ jobs:
       - run: dotnet test packages/dotnet/hosting-tests -c Release
       - run: dotnet pack packages/dotnet/hosting -c Release -o packages/dotnet/pack
       - run: dotnet build packages/dotnet/adapter -c Release -o packages/dotnet/adapter/out
+      # The ASP.NET Core sample builds against the hosting package's source, so an API change that breaks it fails here.
+      - run: dotnet build examples/dotnet/aspnetcore-worker -c Release
 
   rust-sdk:
     name: Rust SDK builds, lints and is publishable
