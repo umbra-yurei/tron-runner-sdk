@@ -2,6 +2,9 @@
 
 Generic Host and ASP.NET Core integration for the [Tron runner SDK](https://www.nuget.org/packages/Cruma.Tron.Runner).
 
+A complete, runnable ASP.NET Core app using everything below is in
+[`examples/dotnet/aspnetcore-worker`](https://github.com/umbra-yurei/tron-runner-sdk/tree/main/examples/dotnet/aspnetcore-worker).
+
 ```csharp
 builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
     .AddJobsFromAssemblyContaining<Program>();
