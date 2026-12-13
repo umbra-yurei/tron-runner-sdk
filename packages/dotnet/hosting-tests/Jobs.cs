@@ -65,6 +65,15 @@ public sealed class OutcomeThrowsJob : ITronJob
     }
 }
 
+[TronJob("returns-err", Cron = "0 0 5 * * *")]
+public sealed class ReturnsErrJob : ITronJob
+{
+    public const string Message = "quota exceeded";
+
+    public Task<Outcome> RunAsync(TronJobContext context, CancellationToken cancellationToken) =>
+        Task.FromResult(Outcome.Err(Message));
+}
+
 [TronJob("blocking", Cron = "0 0 5 * * *")]
 public sealed class BlockingJob(Gate gate) : ITronJob
 {
