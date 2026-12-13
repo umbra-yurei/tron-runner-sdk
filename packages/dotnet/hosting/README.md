@@ -43,3 +43,24 @@ day of week 1 (Sunday) to 7 (Saturday), `?` only in the day fields, no `L`, `W` 
 fails startup with an `OptionsValidationException` naming the job and the expression, for example
 `job 'send-report': Tron:Jobs:send-report:Cron '0 30 5 * *' is not a cron expression Tron accepts`. This check fails fast;
 Tron remains the authority and still validates every declaration it receives.
+
+## Traces and metrics
+
+Each run is traced and measured under the name `Cruma.Tron.Runner.Hosting` (`TronTelemetry.ActivitySourceName` and
+`TronTelemetry.MeterName`). Nothing is recorded unless a listener subscribes; with OpenTelemetry:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddSource(TronTelemetry.ActivitySourceName))
+    .WithMetrics(metrics => metrics.AddMeter(TronTelemetry.MeterName));
+```
+
+| Name | Kind | What it records |
+| --- | --- | --- |
+| `tron.run` | span (`Consumer`) | One run, from resolving the job to its outcome. Tags `tron.job.name`, `tron.run.id`, `tron.delivery.id`, `tron.run.scheduled_for` (ISO 8601) and `tron.run.outcome`. Status Ok for `Outcome.Ok`; Error for `Outcome.Err`, a thrown exception (also added as an `exception` event) or a run cancelled by shutdown. Spans the job starts are its children. |
+| `tron.runner.run.duration` | histogram, `s` | Run duration, tagged `tron.job.name` and `tron.run.outcome`. |
+| `tron.runner.run.outcomes` | counter | Finished runs, tagged `tron.job.name` and `tron.run.outcome` (`ok`, `err` or `cancelled`). |
+| `tron.runner.report.late` | counter | Reports Tron recorded after the job's lateness threshold, tagged `tron.job.name`. |
+
+The meter comes from the host's `IMeterFactory` when one is registered (every `Host.CreateApplicationBuilder` and
+`WebApplication` host has one). The tag and instrument names are constants on `TronTelemetry`.

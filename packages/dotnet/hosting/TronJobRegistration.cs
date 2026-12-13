@@ -78,9 +78,13 @@ internal sealed class TronJobRegistration
             EffectiveCron(options) ?? throw new InvalidOperationException($"job '{Name}' has no cron"),
             EffectiveTimeZone(options));
 
-    /// <summary>A handler that runs each delivery in its own DI scope with this job resolved inside it.</summary>
-    internal RunnerHandler Handler(IServiceScopeFactory scopes, ILogger logger) => async (delivery, cancellationToken) =>
+    /// <summary>
+    /// A handler that runs each delivery in its own DI scope with this job resolved inside it, inside a
+    /// <see cref="TronTelemetry.RunActivityName"/> span and recorded on the run instruments.
+    /// </summary>
+    internal RunnerHandler Handler(IServiceScopeFactory scopes, ILogger logger, TronRunInstruments instruments) => async (delivery, cancellationToken) =>
     {
+        using var telemetry = instruments.Start(delivery);
         using var logScope = logger.BeginScope(new TronRunLogScope(delivery.JobName, delivery.RunId));
         await using var scope = scopes.CreateAsyncScope();
         var context = new TronJobContext
@@ -94,10 +98,13 @@ internal sealed class TronJobRegistration
         };
         try
         {
-            return await run(scope.ServiceProvider, context, cancellationToken).ConfigureAwait(false);
+            var outcome = await run(scope.ServiceProvider, context, cancellationToken).ConfigureAwait(false);
+            telemetry.Ended(outcome);
+            return outcome;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            telemetry.Ended(ex);
             logger.LogError(ex, "job {JobName} failed in run {RunId}", delivery.JobName, delivery.RunId);
             return Outcome.Err(string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message);
         }
