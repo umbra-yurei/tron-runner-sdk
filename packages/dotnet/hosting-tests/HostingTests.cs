@@ -156,6 +156,43 @@ public sealed class OptionsTests : IAsyncLifetime
     public Task ABlankCronOverrideDoesNotHideAMissingCron() =>
         AssertStartupFails(With(("Jobs:no-cron:Cron", "  ")), jobs => jobs.AddJob<NoCronJob>(), "job 'no-cron' has no cron");
 
+    [Theory]
+    [MemberData(nameof(CronFixture.Invalid), MemberType = typeof(CronFixture))]
+    public Task AnAttributeCronTronRejectsFailsStartup(CronCase cronCase) =>
+        AssertStartupFails(
+            With(),
+            jobs => jobs.Services.AddSingleton(new TronJobRegistration(typeof(PlainOkJob), new TronJobAttribute("fixture") { Cron = cronCase.Expression })),
+            $"job 'fixture': [TronJob] Cron '{cronCase.Expression}' is not a cron expression Tron accepts");
+
+    [Theory]
+    [MemberData(nameof(CronFixture.Invalid), MemberType = typeof(CronFixture))]
+    public Task AnOverrideCronTronRejectsFailsStartup(CronCase cronCase) =>
+        AssertStartupFails(
+            With(("Jobs:echo:Cron", cronCase.Expression)),
+            jobs => jobs.AddJob<EchoJob>(),
+            $"job 'echo': Tron:Jobs:echo:Cron '{cronCase.Expression}' is not a cron expression Tron accepts");
+
+    [Theory]
+    [MemberData(nameof(CronFixture.Valid), MemberType = typeof(CronFixture))]
+    public void EveryCronTronAcceptsPassesValidationFromTheAttributeAndAnOverride(CronCase cronCase)
+    {
+        using var fromAttribute = TestHost.Build(
+            With(),
+            jobs => jobs.Services.AddSingleton(new TronJobRegistration(typeof(PlainOkJob), new TronJobAttribute("fixture") { Cron = cronCase.Expression })));
+        // Resolving the options runs the validator, which throws OptionsValidationException on any failure.
+        Assert.Empty(fromAttribute.Services.GetRequiredService<IOptions<TronRunnerOptions>>().Value.Jobs);
+
+        using var fromOverride = TestHost.Build(With(("Jobs:echo:Cron", cronCase.Expression)), jobs => jobs.AddJob<EchoJob>());
+        Assert.Equal(cronCase.Expression, fromOverride.Services.GetRequiredService<IOptions<TronRunnerOptions>>().Value.Jobs["echo"].Cron);
+    }
+
+    [Fact]
+    public Task AnInvalidOverrideIsRefusedEvenWhenTheAttributeCronIsValid() =>
+        AssertStartupFails(
+            With(("Jobs:echo:Cron", "0 0 12 * *")),
+            jobs => jobs.AddJob<EchoJob>(),
+            "job 'echo': Tron:Jobs:echo:Cron '0 0 12 * *' is not a cron expression Tron accepts");
+
     [Fact]
     public Task TwoJobsWithOneNameFailStartup() =>
         AssertStartupFails(With(), jobs => jobs.AddJob<EchoJob>().AddJob<EchoTwinJob>(), "job name 'echo' is used by more than one class");

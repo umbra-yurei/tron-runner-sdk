@@ -78,9 +78,13 @@ internal sealed class TronJobRegistration
             EffectiveCron(options) ?? throw new InvalidOperationException($"job '{Name}' has no cron"),
             EffectiveTimeZone(options));
 
-    /// <summary>A handler that runs each delivery in its own DI scope with this job resolved inside it.</summary>
-    internal RunnerHandler Handler(IServiceScopeFactory scopes, ILogger logger) => async (delivery, cancellationToken) =>
+    /// <summary>
+    /// A handler that runs each delivery in its own DI scope with this job resolved inside it, inside a
+    /// <see cref="TronTelemetry.RunActivityName"/> span and recorded on the run instruments.
+    /// </summary>
+    internal RunnerHandler Handler(IServiceScopeFactory scopes, ILogger logger, TronRunInstruments instruments) => async (delivery, cancellationToken) =>
     {
+        using var telemetry = instruments.Start(delivery);
         var context = new TronJobContext
         {
             DeliveryId = delivery.DeliveryId,
@@ -89,7 +93,7 @@ internal sealed class TronJobRegistration
             JobName = delivery.JobName,
             ScheduledFor = delivery.ScheduledFor,
         };
-        return await InvokeAsync(scopes, logger, context, cancellationToken).ConfigureAwait(false);
+        return await InvokeAsync(scopes, logger, context, cancellationToken, telemetry).ConfigureAwait(false);
     };
 
     /// <summary>Runs this job through the production scope, filters and exception boundary.</summary>
@@ -97,7 +101,8 @@ internal sealed class TronJobRegistration
         IServiceScopeFactory scopes,
         ILogger logger,
         TronJobContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TronRunTelemetry? telemetry = null)
     {
         using var logScope = logger.BeginScope(new TronRunLogScope(context.JobName, context.RunId));
         await using var scope = scopes.CreateAsyncScope();
@@ -111,10 +116,13 @@ internal sealed class TronJobRegistration
                 pipeline = (ctx, token) => filter.InvokeAsync(ctx, next, token);
             }
 
-            return await pipeline(context, cancellationToken).ConfigureAwait(false);
+            var outcome = await pipeline(context, cancellationToken).ConfigureAwait(false);
+            telemetry?.Ended(outcome);
+            return outcome;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
+            telemetry?.Ended(ex);
             logger.LogError(ex, "job {JobName} failed in run {RunId}", context.JobName, context.RunId);
             return Outcome.Err(string.IsNullOrEmpty(ex.Message) ? ex.GetType().Name : ex.Message);
         }

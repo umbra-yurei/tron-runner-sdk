@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Cruma.Tron.Runner.Generated;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -29,6 +30,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
     private readonly IServiceScopeFactory scopes;
     private readonly ILoggerFactory loggerFactory;
     private readonly ILogger logger;
+    private readonly TronRunInstruments instruments;
     private readonly CancellationTokenSource stopping = new();
     private readonly object gate = new();
     private Task? background;
@@ -42,7 +44,8 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         IServiceScopeFactory scopes,
         ILoggerFactory loggerFactory,
         TronRunnerConfigurationPath path,
-        IServiceProviderIsService services)
+        IServiceProviderIsService services,
+        IMeterFactory? meterFactory = null)
     {
         this.options = options.Value;
         registry = jobs;
@@ -52,6 +55,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         this.scopes = scopes;
         this.loggerFactory = loggerFactory;
         logger = loggerFactory.CreateLogger<TronRunnerService>();
+        instruments = new TronRunInstruments(meterFactory);
     }
 
     /// <summary>The first wait before retrying an unreachable Tron; it doubles up to <see cref="MaxConnectRetryDelay"/>.</summary>
@@ -132,6 +136,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         }
 
         stopping.Dispose();
+        instruments.Dispose();
     }
 
     private RunnerClient? TakeClient()
@@ -253,12 +258,25 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         var jobLogger = loggerFactory.CreateLogger(RunnerLogCategory);
         foreach (var job in jobs)
         {
-            created.Handle(job.Name, job.Handler(scopes, jobLogger), job.Declaration(options));
+            created.Handle(job.Name, job.Handler(scopes, jobLogger, instruments), job.Declaration(options));
         }
 
-        created.Faulted += ex => logger.LogError(ex, "Tron runner fault");
+        created.Faulted += ex =>
+        {
+            if (ex is MissingSecretException missing)
+            {
+                instruments.Forget(missing.DeliveryId);
+            }
+
+            logger.LogError(ex, "Tron runner fault");
+        };
         created.AcceptRefused += ex => logger.LogWarning("Tron refused accepting delivery {DeliveryId} ({Reason})", ex.DeliveryId, ex.Reason);
-        created.ReportRejected += ex => logger.LogWarning("Tron rejected the report of delivery {DeliveryId} ({Reason})", ex.DeliveryId, ex.Reason);
+        created.ReportRejected += ex =>
+        {
+            instruments.Forget(ex.DeliveryId);
+            logger.LogWarning("Tron rejected the report of delivery {DeliveryId} ({Reason})", ex.DeliveryId, ex.Reason);
+        };
+        created.ReportRecorded += instruments.Recorded;
         created.SessionStarted += session => logger.LogDebug("Tron session {SessionId} started", session);
         return created;
     }

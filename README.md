@@ -10,7 +10,8 @@ one published protocol schema and held to one conformance suite.
 | `tools/` | Reproducible generation (`generate.ts`) and drift checks (`sync-protocol.ts`) |
 | `packages/<language>/` | Each SDK; its `generated/` message bindings and recorded protocol version are emitted, never hand-written |
 | `packages/typescript/` | `@cruma-io/tron-runner`: build with `npm run build:typescript`, test with `npm run test:typescript` |
-| `packages/dotnet/` | The `Cruma.Tron.Runner` NuGet package, its tests and its conformance adapter (`npm run build:dotnet-adapter`, `npm run test:dotnet`) |
+| `packages/dotnet/` | The `Cruma.Tron.Runner` and `Cruma.Tron.Runner.Hosting` NuGet packages, their tests and the conformance adapter (`npm run build:dotnet-adapter`, `npm run test:dotnet`) |
+| `examples/dotnet/aspnetcore-worker/` | A runnable ASP.NET Core app using `Cruma.Tron.Runner.Hosting`; CI builds it |
 | `RELEASES.md`, `docs/RELEASING.md` | Released versions with the protocol version each supports, and how a release is cut |
 | `conformance/` | The shared [conformance suite](conformance/README.md) and a reference adapter |
 

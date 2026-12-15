@@ -86,7 +86,9 @@ let nightly = JobDeclaration::new("nightly-report", "0 30 5 * * *") // cron with
     .notifications([NotificationEvent::Failed, NotificationEvent::Missed], None);
 let runner = Runner::builder(endpoint, std::env::var("TRON_WORKER_KEY")?)
     .secret_store(FileSecretStore::new(std::env::var("TRON_SECRET_DIR")?)?)
-    .on_job("send-report", nightly, |job| async move { Ok(format!("sent the report for {}", job.job_name)) })
+    .on_job("send-report", nightly, |job| async move {
+        Ok(format!("sent the report for {}", job.job_name))
+    })
     .on("ad-hoc", |_| async { Ok("ran".to_owned()) }) // a handler without a declaration, exactly as before
     .connect()
     .await?;

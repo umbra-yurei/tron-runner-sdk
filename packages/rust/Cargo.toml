@@ -27,6 +27,8 @@ url = "2"
 webpki-roots = "0.26"
 
 [dev-dependencies]
+# Pinned to the parser used by Tron in tron/backend/Cargo.toml.
+cron = "=0.15.0"
 # Both providers on, as in an application that also pulls in aws-lc-rs: rustls then cannot pick a default and the SDK must not rely on one.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "ring", "std", "tls12"] }
 rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }

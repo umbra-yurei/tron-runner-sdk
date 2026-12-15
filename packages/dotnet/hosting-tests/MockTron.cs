@@ -148,11 +148,11 @@ internal sealed class MockSession
         await WriteAsync(new AcceptedFrame { Type = AcceptedFrameType.Accepted, DeliveryId = deliveryId, Secret = SecretFor(deliveryId) }.ToJson());
     }
 
-    /// <summary>Reads the next report and records it.</summary>
-    public async Task<ReportFrame> ReceiveReportAsync()
+    /// <summary>Reads the next report and records it, as late when <paramref name="late"/> is set.</summary>
+    public async Task<ReportFrame> ReceiveReportAsync(bool late = false)
     {
         var report = ReportFrame.FromJson(await ReadAsync());
-        await WriteAsync(new ReportRecordedFrame { Type = ReportRecordedEventType.ReportRecorded, DeliveryId = report.DeliveryId, Late = false }.ToJson());
+        await WriteAsync(new ReportRecordedFrame { Type = ReportRecordedEventType.ReportRecorded, DeliveryId = report.DeliveryId, Late = late }.ToJson());
         return report;
     }
 

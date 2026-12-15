@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Convert } from "../../packages/typescript/src/generated/protocol.ts";
 import { stageDotnet, stageGo, stagePython, stageRust, stageTypeScript } from "./artifacts.ts";
+import { assertArchiveIsExtractable } from "./archive-check.ts";
 import { Steps } from "./exec.ts";
 import { TRON_PIN } from "./pin.ts";
 import { createCertificates, startTerminator } from "./tls.ts";
@@ -76,6 +77,7 @@ async function main(runId: string, work: string): Promise<number> {
   const tree = join(work, "tree");
   mkdirSync(tree);
   await steps.run("tree-archive", ["git", "-C", repoRoot, "archive", "--format=tar", "-o", join(work, "tree.tar"), commit]);
+  await assertArchiveIsExtractable(join(work, "tree.tar"));
   await steps.run("tree-extract", ["tar", "-xf", join(work, "tree.tar"), "-C", tree]);
 
   // Everything slow and independent runs at once: the Tron image, the certificates and each SDK's pack-and-build.

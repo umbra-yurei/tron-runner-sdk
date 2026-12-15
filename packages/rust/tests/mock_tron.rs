@@ -480,10 +480,9 @@ async fn each_delivery_is_routed_to_the_handler_registered_for_its_key() {
         assert_eq!(announce.announcement.handler_keys, ["a", "b"]);
         next_event(&mut events).await;
 
-        for (key, delivery, expected_ok, expected_err) in [
-            ("a", "delivery-a", Some("from a"), None),
-            ("b", "delivery-b", None, Some("from b")),
-        ] {
+        for (key, delivery, expected_ok, expected_err) in
+            [("a", "delivery-a", Some("from a"), None), ("b", "delivery-b", None, Some("from b"))]
+        {
             let mut frame = work(key);
             frame.delivery_id = delivery.into();
             send(&mut server, &frame).await;
