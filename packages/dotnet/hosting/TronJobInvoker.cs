@@ -26,8 +26,8 @@ public sealed class TronJobInvoker
     }
 
     /// <summary>
-    /// Runs the job named by <paramref name="jobName"/>. The optional context supplies fake run fields; its job name
-    /// and services are replaced with the selected job and the new per-run scope.
+    /// Runs the job named by <paramref name="jobName"/>. The optional context supplies fake run fields and is not
+    /// mutated; the selected job name and new per-run scope are applied to a copy.
     /// </summary>
     public async Task<Outcome> InvokeAsync(
         string jobName,
@@ -46,11 +46,18 @@ public sealed class TronJobInvoker
         };
 
         context ??= new TronJobContext();
-        context.JobName = jobName;
+        var invocationContext = new TronJobContext
+        {
+            DeliveryId = context.DeliveryId,
+            RunId = context.RunId,
+            JobId = context.JobId,
+            JobName = jobName,
+            ScheduledFor = context.ScheduledFor,
+        };
         return await registration.InvokeAsync(
             services.GetRequiredService<IServiceScopeFactory>(),
             logger,
-            context,
+            invocationContext,
             cancellationToken).ConfigureAwait(false);
     }
 }

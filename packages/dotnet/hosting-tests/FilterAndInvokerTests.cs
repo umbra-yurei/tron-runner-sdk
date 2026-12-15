@@ -86,9 +86,8 @@ public sealed class FilterAndInvokerTests : IAsyncLifetime
         var runId = Guid.NewGuid();
         var scheduledFor = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
 
-        var outcome = await new TronJobInvoker(host.Services).InvokeAsync(
-            "echo",
-            new TronJobContext { RunId = runId, ScheduledFor = scheduledFor });
+        var seed = new TronJobContext { RunId = runId, ScheduledFor = scheduledFor };
+        var outcome = await new TronJobInvoker(host.Services).InvokeAsync("echo", seed);
 
         Assert.True(outcome.IsOk);
         Assert.Equal("ran echo", outcome.Message);
@@ -98,6 +97,8 @@ public sealed class FilterAndInvokerTests : IAsyncLifetime
         Assert.Equal("echo", run.Context.JobName);
         Assert.Same(run.Probe, run.FromContextScope);
         Assert.True(run.Probe.Disposed);
+        Assert.Equal(string.Empty, seed.JobName);
+        Assert.Null(seed.Services.GetService(typeof(Probe)));
     }
 
     [Fact]
