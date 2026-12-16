@@ -133,7 +133,8 @@ impl JobDeclaration {
         protocol::JobDeclaration {
             name: self.name.clone(),
             handler_key: handler_key.to_owned(),
-            cron: self.cron.clone(),
+            cron: Some(self.cron.clone()),
+            manual: None,
             time_zone: self.time_zone.clone(),
             overlap_policy: self.overlap_policy.clone(),
             retry_policy: self.retry_policy.as_ref().map(Retries::to_protocol),

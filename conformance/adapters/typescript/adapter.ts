@@ -128,6 +128,7 @@ function deliveryMode(wire: DeliveryModeObject): DeliveryMode {
 /** The harness's wire declaration, rebuilt through the SDK's public `JobDeclaration`. */
 function declaration(wire: WireJobDeclaration): JobDeclaration {
   const retry = wire.retry_policy;
+  if (wire.cron === undefined || wire.cron === null) throw new Error("this SDK adapter does not expose manual declarations");
   return {
     name: wire.name,
     cron: wire.cron,

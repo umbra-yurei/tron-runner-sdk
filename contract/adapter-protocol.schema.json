@@ -529,9 +529,10 @@
     },
     "AdapterCapability": {
       "type": "string",
-      "description": "An optional SDK feature an adapter declares it supports. Scenarios that need a capability run only for adapters that declare it and are reported as skipped by capability for the rest. `declarations`: the SDK takes a job declaration beside a handler and announces it in `announce.jobs` (`HandlerScript.declaration`).",
+      "description": "An optional SDK feature an adapter declares it supports. Scenarios that need a capability run only for adapters that declare it and are reported as skipped by capability for the rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the SDK can announce a declaration with `manual: true` and no cron expression.",
       "enum": [
-        "declarations"
+        "declarations",
+        "manual_declarations"
       ]
     },
     "AdapterRegistration": {

@@ -167,7 +167,7 @@ async Task ReportPendingAsync(RunnerClient runner, ReportPendingCommand command)
 static SdkJobDeclaration Declaration(Cruma.Tron.Runner.Generated.JobDeclaration wire) => new()
 {
     Name = wire.Name,
-    Cron = wire.Cron,
+    Cron = wire.Cron ?? throw new InvalidOperationException("this SDK adapter does not expose manual declarations"),
     TimeZone = wire.TimeZone,
     Overlap = wire.OverlapPolicy switch
     {

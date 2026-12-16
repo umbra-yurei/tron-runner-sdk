@@ -270,13 +270,15 @@
         "description": "One scheduled job a runner declares beside its handler. The job is\nidentified by its owner, the authenticated worker key and `name`: runners\nusing another key declare their own copy. The job requires exactly the\nworker key's labels, so it is not declared here.",
         "required": [
           "name",
-          "handler_key",
-          "cron"
+          "handler_key"
         ],
         "properties": {
           "cron": {
-            "type": "string",
-            "description": "Cron expression with a seconds field, for example `0 30 5 * * *`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cron expression with a seconds field, for example `0 30 5 * * *`.\nSet exactly one of `cron` and `manual`; a declaration with neither or\nboth is refused as `invalid_schedule`."
           },
           "delivery_mode": {
             "oneOf": [
@@ -308,6 +310,10 @@
             ],
             "format": "int32",
             "description": "Seconds after the scheduled time a result counts as late; positive.\nOmitted means 60."
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "`true` declares a manual-only job: it has no schedule and runs only\nwhen triggered. Omitted means false, so a declaration without\n`manual` is unchanged."
           },
           "miss_grace_seconds": {
             "type": [
@@ -530,6 +536,13 @@
             "description": "The `cron` expression does not parse.",
             "enum": [
               "invalid_cron"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The declaration sets neither `cron` nor `manual: true`, or sets both; exactly one is required.",
+            "enum": [
+              "invalid_schedule"
             ]
           },
           {

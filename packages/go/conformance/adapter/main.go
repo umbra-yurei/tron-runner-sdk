@@ -200,9 +200,12 @@ func count(value *int64) int {
 
 // declaration rebuilds the harness's wire declaration through the SDK's public JobDeclaration.
 func declaration(wire generated.JobDeclaration) tronrunner.JobDeclaration {
+	if wire.Cron == nil {
+		panic("this SDK adapter does not expose manual declarations")
+	}
 	job := tronrunner.JobDeclaration{
 		Name:              wire.Name,
-		Cron:              wire.Cron,
+		Cron:              *wire.Cron,
 		DeliveryTimeout:   seconds(wire.DeliveryTimeoutSeconds),
 		LatenessThreshold: seconds(wire.LatenessThresholdSeconds),
 		MissGrace:         seconds(wire.MissGraceSeconds),

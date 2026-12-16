@@ -894,6 +894,79 @@
         }
       }
     },
+    "/api/jobs/{job_id}/events": {
+      "get": {
+        "tags": [],
+        "operationId": "listJobEvents",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Zero-based page number. Negative values select the first page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "description": "Events per page, at most 100. Values are clamped to keep a single\nresponse bounded.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A newest-first page of the job's history, including for a deleted job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobEventPageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The database is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/notification-rules": {
       "get": {
         "tags": [],
@@ -2014,7 +2087,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Execution and total duration percentiles of the job's completed runs, per time bucket and per runner key. A duration a run or delivery lacks timestamps for is left out of its metric",
+            "description": "Durable execution and total duration percentiles of the job's completed runs, per time bucket and per runner key. A duration a run or delivery lacks timestamps for is left out of its metric",
             "content": {
               "application/json": {
                 "schema": {
@@ -2024,7 +2097,7 @@
             }
           },
           "400": {
-            "description": "The range is invalid or covers too many runs",
+            "description": "The range is invalid or longer than 366 days",
             "content": {
               "application/json": {
                 "schema": {
@@ -2635,6 +2708,46 @@
           },
           "503": {
             "description": "Membership of the named organization could not be determined, so the\nrequest was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "zitadel_bearer": []
+          }
+        ]
+      }
+    },
+    "/api/me/selectable-organizations": {
+      "get": {
+        "tags": [],
+        "summary": "Every non-personal organization where the signed-in user is an active\nmember holding `tron:read`, so a client can offer an organization choice\nbefore one is selected. It takes no `X-Cruma-Org`: discovery precedes the\nchoice. A service principal has no organization access, so it gets an\nempty list rather than a refusal.",
+        "operationId": "listMyOrganizations",
+        "responses": {
+          "200": {
+            "description": "Organizations the caller may act in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserOrganizationResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or otherwise invalid bearer token"
+          },
+          "503": {
+            "description": "Organization membership could not be determined",
             "content": {
               "application/json": {
                 "schema": {
@@ -3469,6 +3582,25 @@
           }
         ]
       }
+    },
+    "/version.json": {
+      "get": {
+        "tags": [],
+        "summary": "Public build identity used by deployment drift probes.",
+        "operationId": "getVersion",
+        "responses": {
+          "200": {
+            "description": "Build identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3572,7 +3704,6 @@
           "name",
           "target_kind",
           "schedule_kind",
-          "schedule_expression",
           "visibility",
           "created_at",
           "updated_at"
@@ -3601,7 +3732,11 @@
             "type": "string"
           },
           "schedule_expression": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent for a manual job, which has no schedule."
           },
           "schedule_kind": {
             "$ref": "#/components/schemas/ScheduleKind"
@@ -3934,7 +4069,6 @@
           "test_event_needs_webhook_job",
           "invalid_run_search",
           "invalid_timing_range",
-          "timing_range_too_large",
           "credential_generation_failed",
           "webhook_signing_secret_unavailable",
           "webhook_signing_secret_conflict",
@@ -3998,6 +4132,63 @@
           "ready",
           "unavailable"
         ]
+      },
+      "DeclarationChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The declaration created the job.",
+            "required": [
+              "declaration"
+            ],
+            "properties": {
+              "declaration": {
+                "type": "string",
+                "enum": [
+                  "created"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A different declaration, or the key's changed labels, replaced the\none the job carried. `changes` lists the declared fields that\nchanged; it is empty when only what the declaration states beyond\nthem (its notification events) changed.",
+            "required": [
+              "changes",
+              "declaration"
+            ],
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JobFieldChange"
+                }
+              },
+              "declaration": {
+                "type": "string",
+                "enum": [
+                  "changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A runner of the key declares the job again after it was marked no\nlonger declared: the mark is cleared and a pause only Tron made is\nlifted; an owner's pause stays.",
+            "required": [
+              "declaration"
+            ],
+            "properties": {
+              "declaration": {
+                "type": "string",
+                "enum": [
+                  "resumed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a runner's declaration did to its code-managed job."
       },
       "DeclaredVersion": {
         "type": "object",
@@ -4210,13 +4401,15 @@
         "description": "One scheduled job a runner declares beside its handler. The job is\nidentified by its owner, the authenticated worker key and `name`: runners\nusing another key declare their own copy. The job requires exactly the\nworker key's labels, so it is not declared here.",
         "required": [
           "name",
-          "handler_key",
-          "cron"
+          "handler_key"
         ],
         "properties": {
           "cron": {
-            "type": "string",
-            "description": "Cron expression with a seconds field, for example `0 30 5 * * *`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cron expression with a seconds field, for example `0 30 5 * * *`.\nSet exactly one of `cron` and `manual`; a declaration with neither or\nboth is refused as `invalid_schedule`."
           },
           "delivery_mode": {
             "oneOf": [
@@ -4248,6 +4441,10 @@
             ],
             "format": "int32",
             "description": "Seconds after the scheduled time a result counts as late; positive.\nOmitted means 60."
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "`true` declares a manual-only job: it has no schedule and runs only\nwhen triggered. Omitted means false, so a declaration without\n`manual` is unchanged."
           },
           "miss_grace_seconds": {
             "type": [
@@ -4541,6 +4738,13 @@
           },
           {
             "type": "string",
+            "description": "The declaration sets neither `cron` nor `manual: true`, or sets both; exactly one is required.",
+            "enum": [
+              "invalid_schedule"
+            ]
+          },
+          {
+            "type": "string",
             "description": "The `time_zone` is not a known IANA time-zone name.",
             "enum": [
               "unknown_time_zone"
@@ -4673,6 +4877,805 @@
           }
         ],
         "description": "Typed runner delivery contract.  It replaces the legacy fan-out pair so\nclients cannot combine a dispatch policy with an incompatible threshold."
+      },
+      "JobEvent": {
+        "type": "object",
+        "description": "One recorded change, as owners read it.",
+        "required": [
+          "id",
+          "occurred_at",
+          "context",
+          "actor",
+          "details"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/JobEventActor"
+          },
+          "context": {
+            "$ref": "#/components/schemas/JobEventContext"
+          },
+          "details": {
+            "$ref": "#/components/schemas/JobEventDetails"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Server time of the change."
+          }
+        }
+      },
+      "JobEventActor": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A person, by hand.",
+            "required": [
+              "subject",
+              "kind"
+            ],
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subject": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A machine principal acting directly.",
+            "required": [
+              "subject",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "service"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subject": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A write sent as `managed_by: terraform`, by the principal that\ncarried it.",
+            "required": [
+              "principal",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "terraform"
+                ]
+              },
+              "principal": {
+                "$ref": "#/components/schemas/TerraformPrincipal"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A runner's job declaration, by the worker key it authenticated with.",
+            "required": [
+              "worker_key_id",
+              "name",
+              "declaration_hash",
+              "kind"
+            ],
+            "properties": {
+              "declaration_hash": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "worker_key"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "description": "The worker key's name when the change was made."
+              },
+              "runner_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sdk_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "worker_key_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Tron itself.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "system"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who made a recorded change. Names and emails are snapshots taken when the\nchange was made, so the record still reads after the person leaves."
+      },
+      "JobEventContext": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "personal"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "organization_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organization"
+                ]
+              },
+              "organization_id": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "The acting context an event was recorded in."
+      },
+      "JobEventDetails": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The job was created, managed by `managed_by`.",
+            "required": [
+              "managed_by",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "created"
+                ]
+              },
+              "managed_by": {
+                "$ref": "#/components/schemas/JobManager"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Declared fields changed.",
+            "required": [
+              "changes",
+              "kind"
+            ],
+            "properties": {
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/JobFieldChange"
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/JobVisibility"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "visibility_changed"
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/JobVisibility"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job was handed to a manager other than `hand`.",
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/JobManager"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "adopted"
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/JobManager"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job was handed back to `hand`.",
+            "required": [
+              "from",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/JobManager"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "released"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "deleted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "restored"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job's effective notification configuration changed.",
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/NotificationRulesSummary"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "notification_rules_changed"
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/NotificationRulesSummary"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An owner asked for a run now, and Tron admitted it.",
+            "required": [
+              "run_id",
+              "run_anyway",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "run_triggered"
+                ]
+              },
+              "run_anyway": {
+                "type": "boolean",
+                "description": "Whether the owner asked to run despite the job's overlap policy."
+              },
+              "run_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The admitted run."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A runner's declaration created, changed or resumed the code-managed\njob; the actor is the worker key it authenticated with.",
+            "required": [
+              "change",
+              "kind"
+            ],
+            "properties": {
+              "change": {
+                "$ref": "#/components/schemas/DeclarationChange"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "declared"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No live runner of the declaring worker key has declared the job for\nthe whole grace period, so Tron marked it no longer declared.",
+            "required": [
+              "paused",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_longer_declared"
+                ]
+              },
+              "paused": {
+                "type": "boolean",
+                "description": "Whether Tron paused the job; `false` when it was already paused."
+              }
+            }
+          }
+        ],
+        "description": "What a recorded change did; the `kind` matches the event's kind."
+      },
+      "JobEventPageResponse": {
+        "type": "object",
+        "description": "A newest-first page of a job's history: who changed it, when, and what\nchanged.",
+        "required": [
+          "events",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobEvent"
+            }
+          },
+          "history_recorded_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Present when the job predates history recording: changes made before\nthis instant were not recorded. Absent when the history is complete."
+          },
+          "page": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "page_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "JobFieldChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "name"
+                ]
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "target"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/JobTarget"
+              },
+              "to": {
+                "$ref": "#/components/schemas/JobTarget"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "schedule"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/JobSchedule"
+              },
+              "to": {
+                "$ref": "#/components/schemas/JobSchedule"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "time_zone"
+                ]
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "missed_run"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/JobMissedRun"
+              },
+              "to": {
+                "$ref": "#/components/schemas/JobMissedRun"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "delivery_timeout_seconds"
+                ]
+              },
+              "from": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "to": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "lateness_threshold_seconds"
+                ]
+              },
+              "from": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "to": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "miss_grace_seconds"
+                ]
+              },
+              "from": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "to": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "overlap_policy"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/OverlapPolicy"
+              },
+              "to": {
+                "$ref": "#/components/schemas/OverlapPolicy"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "delivery_mode"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/JobDeliveryMode"
+              },
+              "to": {
+                "$ref": "#/components/schemas/JobDeliveryMode"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "retry_policy"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/RetryPolicy"
+              },
+              "to": {
+                "$ref": "#/components/schemas/RetryPolicy"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "required_labels"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/RunnerLabelSet"
+              },
+              "to": {
+                "$ref": "#/components/schemas/RunnerLabelSet"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "webhook_body_template"
+                ]
+              },
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "change",
+              "field"
+            ],
+            "properties": {
+              "change": {
+                "$ref": "#/components/schemas/WebhookHeaderChange"
+              },
+              "field": {
+                "type": "string",
+                "enum": [
+                  "webhook_header"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "One declared field's old and new value."
       },
       "JobLastRunResponse": {
         "type": "object",
@@ -5351,9 +6354,23 @@
                 "format": "int32"
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "manual"
+                ]
+              }
+            }
           }
         ],
-        "description": "A future execution schedule. Intervals are expressed in whole seconds so\nthey round-trip precisely through Postgres' checked integer column."
+        "description": "A future execution schedule. Intervals are expressed in whole seconds so\nthey round-trip precisely through Postgres' checked integer column. A\nmanual job has no schedule: it never fires on its own and runs only when\ntriggered, so it has no next run, and no missed or late occurrences."
       },
       "JobTarget": {
         "oneOf": [
@@ -5403,6 +6420,8 @@
           "from",
           "until",
           "bucket",
+          "coverage_started_at",
+          "outcomes",
           "buckets",
           "runners"
         ],
@@ -5417,9 +6436,18 @@
             },
             "description": "Ascending; buckets without a completed run are omitted."
           },
+          "coverage_started_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Earliest instant for which the response's durable history is complete."
+          },
           "from": {
             "type": "string",
             "format": "date-time"
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/TimingOutcomeCountsResponse",
+            "description": "Outcomes of all executed runs in the covered part of the range."
           },
           "runners": {
             "type": "array",
@@ -5733,6 +6761,62 @@
           "webhook"
         ]
       },
+      "NotificationChannelSummary": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "address_count",
+              "member_count",
+              "kind"
+            ],
+            "properties": {
+              "address_count": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many distinct literal addresses the channel sends to.",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "email"
+                ]
+              },
+              "member_count": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many distinct organization members the channel sends to.",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "payload_format",
+              "has_signing_secret",
+              "kind"
+            ],
+            "properties": {
+              "has_signing_secret": {
+                "type": "boolean",
+                "description": "Whether deliveries are signed. The secret is never recorded."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "webhook"
+                ]
+              },
+              "payload_format": {
+                "$ref": "#/components/schemas/NotificationPayloadFormat"
+              }
+            }
+          }
+        ],
+        "description": "One notification channel as history records it: its kind and shape, never\nits destination. Webhook URLs, signing secrets, email addresses and\nselected members are not part of it."
+      },
       "NotificationChannelWrite": {
         "oneOf": [
           {
@@ -5870,6 +6954,38 @@
           }
         }
       },
+      "NotificationRuleSummary": {
+        "type": "object",
+        "description": "A notification rule as history records it.",
+        "required": [
+          "events",
+          "channels"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationChannelSummary"
+            },
+            "description": "Channels in a fixed order, so two rules that notify the same way have\nthe same summary."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationEvent"
+            },
+            "description": "Events notified on, distinct and in a fixed order."
+          },
+          "reminder_interval_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "NotificationRuleWrite": {
         "type": "object",
         "required": [
@@ -5899,6 +7015,79 @@
             "minimum": 0
           }
         }
+      },
+      "NotificationRulesSummary": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The job's own rule applies.",
+            "required": [
+              "rule",
+              "source"
+            ],
+            "properties": {
+              "rule": {
+                "$ref": "#/components/schemas/NotificationRuleSummary"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "job_rule"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job follows its owner's default rule.",
+            "required": [
+              "rule",
+              "source"
+            ],
+            "properties": {
+              "rule": {
+                "$ref": "#/components/schemas/NotificationRuleSummary"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "owner_default"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The job is excluded from the owner default.",
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "opted_out"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "No rule applies.",
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "none"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A job's effective notification configuration as history records it, and\nwhere it comes from. Row ids and timestamps are not part of it. Two\nconfigurations that differ only in a channel's destination or recipients\nhave the same summary; whether a change happened at all is decided by\n[`EffectiveNotificationRules::same_effect`]."
       },
       "NotificationTestSendOutcome": {
         "type": "object",
@@ -6314,6 +7503,43 @@
             "$ref": "#/components/schemas/RunTrigger"
           }
         }
+      },
+      "RecordedWebhookHeader": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "value",
+              "visibility"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "visibility": {
+                "type": "string",
+                "enum": [
+                  "public"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "visibility"
+            ],
+            "properties": {
+              "visibility": {
+                "type": "string",
+                "enum": [
+                  "secret"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "How a webhook header stood on one side of a change. A secret header's\nvalue is never recorded."
       },
       "ReportRejection": {
         "oneOf": [
@@ -7285,7 +8511,8 @@
         "type": "string",
         "enum": [
           "cron",
-          "interval"
+          "interval",
+          "manual"
         ]
       },
       "ScopeKey": {
@@ -7613,6 +8840,65 @@
           "runner"
         ]
       },
+      "TerraformPrincipal": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "subject",
+              "kind"
+            ],
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subject": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "subject",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "service"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "subject": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "The authenticated principal that carried a Terraform write, as recorded\nat the time of the change."
+      },
       "TimingBucket": {
         "type": "string",
         "description": "The width of one graph bucket, aligned to UTC.",
@@ -7662,6 +8948,29 @@
           }
         }
       },
+      "TimingOutcomeCountsResponse": {
+        "type": "object",
+        "description": "Executed-run outcomes represented by the timing statistics.",
+        "required": [
+          "succeeded",
+          "failed",
+          "timed_out"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "timed_out": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "UsageBucket": {
         "type": "string",
         "enum": [
@@ -7669,6 +8978,43 @@
           "week",
           "month"
         ]
+      },
+      "UserOrganizationResponse": {
+        "type": "object",
+        "description": "One organization the signed-in user may select with `X-Cruma-Org`.",
+        "required": [
+          "org_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "org_id": {
+            "$ref": "#/components/schemas/OrgId",
+            "description": "The value to send as `X-Cruma-Org` to act in this organization."
+          }
+        }
+      },
+      "VersionResponse": {
+        "type": "object",
+        "description": "Build identity returned by [`version`].",
+        "required": [
+          "commit",
+          "service",
+          "version"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
       },
       "WebhookAttemptResponse": {
         "type": "object",
@@ -7796,6 +9142,85 @@
         "enum": [
           "run_id"
         ]
+      },
+      "WebhookHeaderChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "to",
+              "change"
+            ],
+            "properties": {
+              "change": {
+                "type": "string",
+                "enum": [
+                  "added"
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/RecordedWebhookHeader"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "from",
+              "change"
+            ],
+            "properties": {
+              "change": {
+                "type": "string",
+                "enum": [
+                  "removed"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/RecordedWebhookHeader"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The value of a public header, or the header's visibility, changed.",
+            "required": [
+              "from",
+              "to",
+              "change"
+            ],
+            "properties": {
+              "change": {
+                "type": "string",
+                "enum": [
+                  "changed"
+                ]
+              },
+              "from": {
+                "$ref": "#/components/schemas/RecordedWebhookHeader"
+              },
+              "to": {
+                "$ref": "#/components/schemas/RecordedWebhookHeader"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A secret header's value changed. Neither value is recorded.",
+            "required": [
+              "change"
+            ],
+            "properties": {
+              "change": {
+                "type": "string",
+                "enum": [
+                  "secret_value_changed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What happened to one webhook header."
       },
       "WebhookHeaderRequest": {
         "type": "object",
