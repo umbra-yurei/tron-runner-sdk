@@ -1,3 +1,4 @@
+// docs:start
 using Cruma.Tron.Runner;
 using Cruma.Tron.Runner.Hosting;
 
@@ -37,6 +38,7 @@ public sealed class SendReportJob(IReportService reports, ILogger<SendReportJob>
         return Outcome.Ok("sent the daily report");
     }
 }
+// docs:end
 
 public interface IReportService
 {

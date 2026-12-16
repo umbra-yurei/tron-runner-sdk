@@ -69,6 +69,11 @@ Notes:
 
 1. Set the "Published" cell of each row in `RELEASES.md` to the date, and commit.
 2. Install each published package from its registry into an empty project and import it (not from the repository).
+3. Refresh Tron's Runners page: `node tools/examples.ts --tron-dir ../tron` (with `--book-dir ../cruma-main-web` for the
+   book). An example that needs a release (the declared job needs 0.3.0, the .NET Generic Host example needs
+   `Cruma.Tron.Runner.Hosting`) appears only once its row in `RELEASES.md` has a publish date. Then
+   `node tools/examples.ts --check-registries` asks each registry for every package version the page relies on and
+   fails on any it does not have.
 
 ## Proving two SDKs against production
 

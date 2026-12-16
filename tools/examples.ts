@@ -11,9 +11,16 @@
 //   --tron-dir <tron>             Tron's vendored copy of docs/runner-examples.ts
 //
 //   node tools/examples.ts [--check] [--tron-dir ../tron] [--book-dir ../cruma-main-web]
+//   node tools/examples.ts --check-registries
 //
 // Without --check it rewrites what is stale; with --check it fails on any drift (CI runs it without the
 // directories; give them to check or refresh the consumers).
+//
+// The Runners page also shows, per SDK, the declared-job example (below) and, for .NET, the Generic Host / ASP.NET Core
+// example: the lines between the markers in `examples/dotnet/aspnetcore-worker/Program.cs`, which CI builds. Each such
+// variant appears only once `RELEASES.md` records a published release of its package that ships it (`since`), so the page
+// never shows code the registry's package cannot run. `--check-registries` asks each registry that every version the page
+// relies on is really there (run it after publishing, see docs/RELEASING.md).
 //
 // The job-declaration examples run the other way round: each README's `declaration-example` block is the source, and
 // each SDK's tests run the lines it shows and fail when the README differs from them (Rust `tests/declarations.rs`,
@@ -42,6 +49,8 @@ interface Language {
   readme: string;
   registry: string;
   packageUrl: (name: string) => string;
+  /** A registry URL that answers 200 only when `version` of the package is published. */
+  versionUrl: (name: string, version: string) => string;
   install: (name: string) => string[];
   /** The book's sentence introducing this SDK's declaration example, given the package name. */
   declarationLead: (name: string) => string;
@@ -51,6 +60,11 @@ const match = (pattern: RegExp, text: string, what: string): string => {
   const found = pattern.exec(text)?.[1];
   if (found === undefined) throw new Error(`could not read ${what}`);
   return found;
+};
+
+const nugetVersionUrl = (name: string, version: string): string => {
+  const id = name.toLowerCase();
+  return `https://api.nuget.org/v3-flatcontainer/${id}/${version}/${id}.nuspec`;
 };
 
 const languages: Language[] = [
@@ -64,6 +78,7 @@ const languages: Language[] = [
     readme: "packages/rust/README.md",
     registry: "crates.io",
     packageUrl: (name) => `https://crates.io/crates/${name}`,
+    versionUrl: (name, version) => `https://crates.io/api/v1/crates/${name}/${version}`,
     install: (name) => [`cargo add ${name}`],
     declarationLead: () => "Register the handler with `on_job` instead of `on` to declare its job.",
   },
@@ -77,6 +92,7 @@ const languages: Language[] = [
     readme: "packages/python/README.md",
     registry: "PyPI",
     packageUrl: (name) => `https://pypi.org/project/${name}/`,
+    versionUrl: (name, version) => `https://pypi.org/pypi/${name}/${version}/json`,
     install: (name) => [`pip install ${name}`],
     declarationLead: () => "Pass the declaration as `job=` to `@runner.handler` or `runner.register`.",
   },
@@ -91,6 +107,7 @@ const languages: Language[] = [
     readme: "packages/typescript/README.md",
     registry: "npm",
     packageUrl: (name) => `https://www.npmjs.com/package/${name}`,
+    versionUrl: (name, version) => `https://registry.npmjs.org/${name}/${version}`,
     install: (name) => [`npm install ${name}`],
     declarationLead: () => "Pass the declaration as the third argument of `runner.handle`.",
   },
@@ -107,6 +124,7 @@ const languages: Language[] = [
     readme: "packages/dotnet/README.md",
     registry: "NuGet",
     packageUrl: (name) => `https://www.nuget.org/packages/${name}`,
+    versionUrl: nugetVersionUrl,
     install: (name) => [`dotnet add package ${name}`],
     declarationLead: () =>
       "Pass the declaration as the third argument of `runner.Handle`. A declaration without `Name` names the job after its handler key, here `cleanup-search-logs`. A file that also imports `Cruma.Tron.Runner.Generated` needs `using JobDeclaration = Cruma.Tron.Runner.JobDeclaration;`.",
@@ -121,6 +139,7 @@ const languages: Language[] = [
     readme: "packages/go/README.md",
     registry: "pkg.go.dev",
     packageUrl: (name) => `https://pkg.go.dev/${name}`,
+    versionUrl: (name, version) => `https://proxy.golang.org/${name}/@v/v${version}.info`,
     install: (name) => [`go get ${name}`],
     declarationLead: (name) =>
       `Pass \`tronrunner.WithJob(...)\` to \`runner.Handle\`. The example also imports \`time\` and the package's \`generated\` subpackage, \`${name}/generated\`, for the setting values.`,
@@ -169,6 +188,30 @@ function installedImports(snippet: string, language: Language, name: string): st
   return snippet.replaceAll(quoted, `"${name}"`);
 }
 
+/** A package a snippet needs: where it is published and how to install it. */
+interface Package {
+  registry: string;
+  name: string;
+  url: string;
+  install: string[];
+  /** The published release the page relies on; checked by --check-registries, not shown. */
+  version: string;
+}
+
+/** The ids of the further examples, emitted as a typed constant the Runners page matches on. */
+const VARIANT = { declaredJob: "declared-job", dotnetHosting: "dotnet-hosting" } as const;
+type VariantId = (typeof VARIANT)[keyof typeof VARIANT];
+
+/** A further example on an SDK's tab, beside its minimal runner. */
+interface Variant {
+  id: VariantId;
+  title: string;
+  /** The package it needs when that is not the tab's own; null when the tab's package is enough. */
+  package: Package | null;
+  fence: string;
+  snippet: string;
+}
+
 interface Example {
   id: string;
   label: string;
@@ -178,9 +221,104 @@ interface Example {
   install: string[];
   fence: string;
   snippet: string;
+  variants: Variant[];
+}
+
+/** The first release of every SDK whose package lets a handler declare its job (`RELEASES.md`, "## 0.3.0"). */
+const DECLARATIONS_SINCE = "0.3.0";
+
+/** The .NET hosting package: its own NuGet package, released in lockstep with Cruma.Tron.Runner. */
+const HOSTING = {
+  /** Its rows' "SDK" cell in `RELEASES.md`. */
+  releaseSdk: ".NET hosting",
+  since: "0.3.0",
+  manifest: "packages/dotnet/hosting/Cruma.Tron.Runner.Hosting.csproj",
+  /** The runnable ASP.NET Core sample CI builds; the lines between its markers are the snippet. */
+  sample: "examples/dotnet/aspnetcore-worker/Program.cs",
+} as const;
+
+/** One row of the `RELEASES.md` table. */
+interface Release {
+  sdk: string;
+  version: string;
+  /** The publish date, or undefined while the release is prepared but not on its registry. */
+  published: string | undefined;
+}
+
+/** The rows of the release table in `RELEASES.md`: | SDK | Registry name | Version | ... | Published |. */
+function releases(): Release[] {
+  const rows: Release[] = [];
+  for (const line of read("RELEASES.md").split("\n")) {
+    if (!line.startsWith("|")) continue;
+    const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    if (cells.length !== 7 || !/^\d+\.\d+\.\d+$/.test(cells[2]!)) continue;
+    rows.push({ sdk: cells[0]!, version: cells[2]!, published: cells[6] === "" ? undefined : cells[6] });
+  }
+  if (rows.length === 0) throw new Error("RELEASES.md: no release rows");
+  return rows;
+}
+
+const versionParts = (version: string): number[] => version.split(".").map(Number);
+const atLeast = (version: string, since: string): boolean => {
+  const [a, b] = [versionParts(version), versionParts(since)];
+  for (let index = 0; index < 3; index++) if (a[index]! !== b[index]!) return a[index]! > b[index]!;
+  return true;
+};
+
+/** The newest published version of `sdk`, or undefined when none is published. */
+function latestPublished(all: Release[], sdk: string): string | undefined {
+  return all
+    .filter((release) => release.sdk === sdk && release.published !== undefined)
+    .map((release) => release.version)
+    .reduce<string | undefined>((newest, version) => (newest === undefined || atLeast(version, newest) ? version : newest), undefined);
+}
+
+/** Whether the package of `sdk` is published at `since` or later, so a snippet that needs `since` runs against it. */
+function publishedSince(all: Release[], sdk: string, since: string): boolean {
+  const latest = latestPublished(all, sdk);
+  return latest !== undefined && atLeast(latest, since);
+}
+
+const languageById = (id: string): Language => {
+  const found = languages.find((language) => language.id === id);
+  if (!found) throw new Error(`no language ${id}`);
+  return found;
+};
+
+/** The variants of `language`'s tab whose packages are published. */
+function variants(language: Language, all: Release[]): Variant[] {
+  const shown: Variant[] = [];
+  if (publishedSince(all, language.label, DECLARATIONS_SINCE)) {
+    const declaration = declarationExamples().find((example) => example.language === language)!;
+    shown.push({
+      id: VARIANT.declaredJob,
+      title: "Declare the job beside its handler",
+      package: null,
+      fence: language.fence,
+      snippet: declaration.block.slice(`\`\`\`${language.fence}\n`.length, -"```".length),
+    });
+  }
+  if (language.id === "dotnet" && publishedSince(all, HOSTING.releaseSdk, HOSTING.since)) {
+    const name = language.manifest.name(read(HOSTING.manifest));
+    shown.push({
+      id: VARIANT.dotnetHosting,
+      title: "Generic Host and ASP.NET Core",
+      package: {
+        registry: language.registry,
+        name,
+        url: language.packageUrl(name),
+        install: language.install(name),
+        version: latestPublished(all, HOSTING.releaseSdk)!,
+      },
+      fence: language.fence,
+      snippet: extractSnippet(read(HOSTING.sample), language.comment, HOSTING.sample),
+    });
+  }
+  return shown;
 }
 
 function examples(): Example[] {
+  const all = releases();
   return languages.map((language) => {
     const name = language.manifest.name(read(language.manifest.path));
     return {
@@ -192,6 +330,7 @@ function examples(): Example[] {
       install: language.install(name),
       fence: language.fence,
       snippet: installedImports(extractSnippet(read(language.testFile), language.comment, language.testFile), language, name),
+      variants: variants(language, all),
     };
   });
 }
@@ -200,6 +339,18 @@ const quoted = (text: string): string => JSON.stringify(text);
 
 /** The typed TypeScript module the Runners page imports: the compiler, not a document, holds the shape. */
 function examplesModule(all: Example[]): string {
+  const list = (items: string[]): string => `[${items.map(quoted).join(", ")}]`;
+  const variant = (item: Variant): string[] => [
+    "      {",
+    `        id: ${quoted(item.id)},`,
+    `        title: ${quoted(item.title)},`,
+    item.package === null
+      ? "        package: null,"
+      : `        package: { registry: ${quoted(item.package.registry)}, name: ${quoted(item.package.name)}, url: ${quoted(item.package.url)}, install: ${list(item.package.install)} },`,
+    `        fence: ${quoted(item.fence)},`,
+    `        snippet: ${quoted(item.snippet)},`,
+    "      },",
+  ];
   const entries = all.map((example) =>
     [
       "  {",
@@ -208,14 +359,35 @@ function examplesModule(all: Example[]): string {
       `    registry: ${quoted(example.registry)},`,
       `    package: ${quoted(example.package)},`,
       `    packageUrl: ${quoted(example.packageUrl)},`,
-      `    install: [${example.install.map(quoted).join(", ")}],`,
+      `    install: ${list(example.install)},`,
       `    fence: ${quoted(example.fence)},`,
       `    snippet: ${quoted(example.snippet)},`,
+      ...(example.variants.length === 0 ? ["    variants: [],"] : ["    variants: [", ...example.variants.flatMap(variant), "    ],"]),
       "  },",
     ].join("\n"),
   );
   return [
     "// Generated by tools/examples.ts in the tron-runner-sdk repository from the SDK test suites. Do not edit.",
+    "export interface RunnerSdkPackage {",
+    "  registry: string;",
+    "  name: string;",
+    "  url: string;",
+    "  install: readonly string[];",
+    "}",
+    "",
+    `export const RUNNER_SDK_VARIANT = { ${Object.entries(VARIANT).map(([key, id]) => `${key}: ${quoted(id)}`).join(", ")} } as const;`,
+    "export type RunnerSdkVariantId = (typeof RUNNER_SDK_VARIANT)[keyof typeof RUNNER_SDK_VARIANT];",
+    "",
+    "/** A further example on an SDK's tab; present only once a published release of its package ships it. */",
+    "export interface RunnerSdkVariant {",
+    "  id: RunnerSdkVariantId;",
+    "  title: string;",
+    "  /** The package it needs when that is not the tab's own; null when the tab's package is enough. */",
+    "  package: RunnerSdkPackage | null;",
+    "  fence: string;",
+    "  snippet: string;",
+    "}",
+    "",
     "export interface RunnerSdkExample {",
     "  id: string;",
     "  label: string;",
@@ -225,6 +397,7 @@ function examplesModule(all: Example[]): string {
     "  install: readonly string[];",
     "  fence: string;",
     "  snippet: string;",
+    "  variants: readonly RunnerSdkVariant[];",
     "}",
     "",
     "export const RUNNER_SDK_EXAMPLES: readonly RunnerSdkExample[] = [",
@@ -232,6 +405,38 @@ function examplesModule(all: Example[]): string {
     "];",
     "",
   ].join("\n");
+}
+
+/**
+ * Asks each registry for every package version the page relies on: each tab's newest published release (its unpinned
+ * install line resolves to it) and each shown variant's own package at that release. The page's package links are
+ * built from the same names.
+ */
+async function checkRegistries(all: Example[]): Promise<void> {
+  const releaseRows = releases();
+  const wanted: { what: string; url: string }[] = [];
+  for (const example of all) {
+    const language = languageById(example.id);
+    const version = latestPublished(releaseRows, language.label);
+    if (version === undefined) throw new Error(`RELEASES.md: ${language.label} has no published release, yet the page shows it`);
+    wanted.push({ what: `${example.package} ${version} (${language.registry})`, url: language.versionUrl(example.package, version) });
+    for (const variant of example.variants) {
+      if (variant.package === null) continue;
+      const { name, registry, version: variantVersion } = variant.package;
+      wanted.push({ what: `${name} ${variantVersion} (${registry})`, url: language.versionUrl(name, variantVersion) });
+    }
+  }
+  const missing: string[] = [];
+  for (const { what, url } of wanted) {
+    const response = await fetch(url, { headers: { "user-agent": "tron-runner-sdk-examples-check" } });
+    console.log(`${response.status} ${what} ${url}`);
+    if (response.status !== 200) missing.push(`${what}: ${url} answered ${response.status}`);
+  }
+  if (missing.length > 0) {
+    console.error(`the Runners page names package versions its registry does not have:\n  ${missing.join("\n  ")}`);
+    process.exit(1);
+  }
+  console.log(`every package version the Runners page relies on is published (${wanted.length})`);
 }
 
 const fenced = (fence: string, body: string): string => `\`\`\`${fence}\n${body.endsWith("\n") ? body : `${body}\n`}\`\`\``;
@@ -305,7 +510,9 @@ const option = (name: string): string | undefined => {
   return index === -1 ? undefined : args[index + 1];
 };
 
-{
+if (args.includes("--check-registries")) {
+  await checkRegistries(examples());
+} else {
   const all = examples();
   const outputs = new Map<string, string>();
   outputs.set("docs/runner-examples.ts", examplesModule(all));
