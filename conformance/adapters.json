@@ -6,7 +6,10 @@
         "node",
         "conformance/adapters/reference/adapter.ts"
       ],
-      "cwd": "."
+      "cwd": ".",
+      "capabilities": [
+        "manual_declarations"
+      ]
     },
     {
       "name": "typescript",

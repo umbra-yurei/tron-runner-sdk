@@ -253,6 +253,8 @@ namespace Cruma.Tron.Runner.Generated
     {
         /// <summary>
         /// Cron expression with a seconds field, for example `0 30 5 * * *`.
+        /// Set exactly one of `cron` and `manual`; a declaration with neither or
+        /// both is refused as `invalid_schedule`.
         /// </summary>
         [JsonPropertyName("cron")]
         public string Cron { get; set; }
@@ -275,6 +277,15 @@ namespace Cruma.Tron.Runner.Generated
         /// </summary>
         [JsonPropertyName("lateness_threshold_seconds")]
         public long? LatenessThresholdSeconds { get; set; }
+
+        /// <summary>
+        /// `true` declares a manual-only job: it has no schedule and runs only
+        /// when triggered. Omitted means false, so a declaration without
+        /// `manual` is unchanged.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("manual")]
+        public bool? Manual { get; set; }
 
         /// <summary>
         /// Seconds a missed start may still be dispatched, within the scheduler's
@@ -1100,10 +1111,11 @@ namespace Cruma.Tron.Runner.Generated
     /// <summary>
     /// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
     /// run only for adapters that declare it and are reported as skipped by capability for the
-    /// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
-    /// in `announce.jobs` (`HandlerScript.declaration`).
+    /// rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
+    /// announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
+    /// SDK can announce a declaration with `manual: true` and no cron expression.
     /// </summary>
-    public enum AdapterCapabilityElement { Declarations };
+    public enum AdapterCapabilityElement { Declarations, ManualDeclarations };
 
     public enum Mode { AdvancedAtLeast, AdvancedAtMost, EveryConnected, OneRunner };
 
@@ -1130,6 +1142,8 @@ namespace Cruma.Tron.Runner.Generated
     /// unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
     /// `handler_keys`.
     /// invalid_cron: The `cron` expression does not parse.
+    /// invalid_schedule: The declaration sets neither `cron` nor `manual: true`, or sets both;
+    /// exactly one is required.
     /// unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
     /// setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
     /// threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
@@ -1142,7 +1156,7 @@ namespace Cruma.Tron.Runner.Generated
     /// not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
     /// `announce`.
     /// </summary>
-    public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone, Unknown };
+    public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, InvalidSchedule, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone, Unknown };
 
     public enum Status { Applied, Conflict, Refused, Unchanged, Unknown };
 
@@ -1832,19 +1846,26 @@ namespace Cruma.Tron.Runner.Generated
         public override AdapterCapabilityElement Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
             var value = reader.GetString();
-            if (value == "declarations")
+            switch (value)
             {
-                return AdapterCapabilityElement.Declarations;
+                case "declarations":
+                    return AdapterCapabilityElement.Declarations;
+                case "manual_declarations":
+                    return AdapterCapabilityElement.ManualDeclarations;
             }
             throw new Exception("Cannot unmarshal type AdapterCapabilityElement");
         }
 
         public override void Write(Utf8JsonWriter writer, AdapterCapabilityElement value, JsonSerializerOptions options)
         {
-            if (value == AdapterCapabilityElement.Declarations)
+            switch (value)
             {
-                JsonSerializer.Serialize(writer, "declarations", options);
-                return;
+                case AdapterCapabilityElement.Declarations:
+                    JsonSerializer.Serialize(writer, "declarations", options);
+                    return;
+                case AdapterCapabilityElement.ManualDeclarations:
+                    JsonSerializer.Serialize(writer, "manual_declarations", options);
+                    return;
             }
             throw new Exception("Cannot marshal type AdapterCapabilityElement");
         }
@@ -2276,6 +2297,8 @@ namespace Cruma.Tron.Runner.Generated
                     return JobDeclarationRefusalEnum.InvalidCron;
                 case "invalid_name":
                     return JobDeclarationRefusalEnum.InvalidName;
+                case "invalid_schedule":
+                    return JobDeclarationRefusalEnum.InvalidSchedule;
                 case "live_job_limit_reached":
                     return JobDeclarationRefusalEnum.LiveJobLimitReached;
                 case "name_managed_elsewhere":
@@ -2304,6 +2327,9 @@ namespace Cruma.Tron.Runner.Generated
                     return;
                 case JobDeclarationRefusalEnum.InvalidName:
                     JsonSerializer.Serialize(writer, "invalid_name", options);
+                    return;
+                case JobDeclarationRefusalEnum.InvalidSchedule:
+                    JsonSerializer.Serialize(writer, "invalid_schedule", options);
                     return;
                 case JobDeclarationRefusalEnum.LiveJobLimitReached:
                     JsonSerializer.Serialize(writer, "live_job_limit_reached", options);
@@ -3253,7 +3279,7 @@ namespace Cruma.Tron.Runner.Generated
 
         public static readonly WorkFrameTypeConverter Singleton = new WorkFrameTypeConverter();
     }
-    
+
     public class DateOnlyConverter : JsonConverter<DateOnly>
     {
         private readonly string serializationFormat;

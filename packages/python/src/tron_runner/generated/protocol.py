@@ -279,10 +279,12 @@ class AdapterEventTag:
 class AdapterCapability(Enum):
     """An optional SDK feature an adapter declares it supports. Scenarios that need a capability
     run only for adapters that declare it and are reported as skipped by capability for the
-    rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
-    in `announce.jobs` (`HandlerScript.declaration`).
+    rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
+    announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
+    SDK can announce a declaration with `manual: true` and no cron expression.
     """
     DECLARATIONS = "declarations"
+    MANUAL_DECLARATIONS = "manual_declarations"
 
 
 @dataclass
@@ -537,19 +539,21 @@ class JobDeclaration:
     identified by its owner, the authenticated worker key and `name`: runners
     using another key declare their own copy. The job requires exactly the
     worker key's labels, so it is not declared here.
-    
+
     The job the SDK declares beside this handler, passed to the SDK's declaration option; its
     `handler_key` equals this script's `handler_key`. Omitted means the handler is registered
     without a declaration. Only sent to adapters registered with the `declarations`
     capability.
     """
-    cron: str
-    """Cron expression with a seconds field, for example `0 30 5 * * *`."""
-
     handler_key: str
     name: str
     """The job's name; it must not be blank, and is unique among this
     announcement's declarations.
+    """
+    cron: Optional[str] = None
+    """Cron expression with a seconds field, for example `0 30 5 * * *`.
+    Set exactly one of `cron` and `manual`; a declaration with neither or
+    both is refused as `invalid_schedule`.
     """
     delivery_mode: Optional[DeliveryModeClass] = None
     delivery_timeout_seconds: Optional[int] = None
@@ -558,6 +562,11 @@ class JobDeclaration:
     lateness_threshold_seconds: Optional[int] = None
     """Seconds after the scheduled time a result counts as late; positive.
     Omitted means 60.
+    """
+    manual: Optional[bool] = None
+    """`true` declares a manual-only job: it has no schedule and runs only
+    when triggered. Omitted means false, so a declaration without
+    `manual` is unchanged.
     """
     miss_grace_seconds: Optional[int] = None
     """Seconds a missed start may still be dispatched, within the scheduler's
@@ -573,31 +582,35 @@ class JobDeclaration:
     @staticmethod
     def from_dict(obj: Any) -> 'JobDeclaration':
         assert isinstance(obj, dict)
-        cron = from_str(obj.get("cron"))
         handler_key = from_str(obj.get("handler_key"))
         name = from_str(obj.get("name"))
+        cron = from_union([from_none, from_str], obj.get("cron"))
         delivery_mode = from_union([DeliveryModeClass.from_dict, from_none], obj.get("delivery_mode"))
         delivery_timeout_seconds = from_union([from_int, from_none], obj.get("delivery_timeout_seconds"))
         lateness_threshold_seconds = from_union([from_int, from_none], obj.get("lateness_threshold_seconds"))
+        manual = from_union([from_bool, from_none], obj.get("manual"))
         miss_grace_seconds = from_union([from_int, from_none], obj.get("miss_grace_seconds"))
         missed_run = from_union([MissedRunClass.from_dict, from_none], obj.get("missed_run"))
         notifications = from_union([JobDeclarationNotifications.from_dict, from_none], obj.get("notifications"))
         overlap_policy = from_union([OverlapPolicy, from_none], obj.get("overlap_policy"))
         retry_policy = from_union([RetryPolicy.from_dict, from_none], obj.get("retry_policy"))
         time_zone = from_union([from_none, from_str], obj.get("time_zone"))
-        return JobDeclaration(cron, handler_key, name, delivery_mode, delivery_timeout_seconds, lateness_threshold_seconds, miss_grace_seconds, missed_run, notifications, overlap_policy, retry_policy, time_zone)
+        return JobDeclaration(handler_key, name, cron, delivery_mode, delivery_timeout_seconds, lateness_threshold_seconds, manual, miss_grace_seconds, missed_run, notifications, overlap_policy, retry_policy, time_zone)
 
     def to_dict(self) -> dict:
         result: dict = {}
-        result["cron"] = from_str(self.cron)
         result["handler_key"] = from_str(self.handler_key)
         result["name"] = from_str(self.name)
+        if self.cron is not None:
+            result["cron"] = from_union([from_none, from_str], self.cron)
         if self.delivery_mode is not None:
             result["delivery_mode"] = from_union([lambda x: to_class(DeliveryModeClass, x), from_none], self.delivery_mode)
         if self.delivery_timeout_seconds is not None:
             result["delivery_timeout_seconds"] = from_union([from_int, from_none], self.delivery_timeout_seconds)
         if self.lateness_threshold_seconds is not None:
             result["lateness_threshold_seconds"] = from_union([from_int, from_none], self.lateness_threshold_seconds)
+        if self.manual is not None:
+            result["manual"] = from_union([from_bool, from_none], self.manual)
         if self.miss_grace_seconds is not None:
             result["miss_grace_seconds"] = from_union([from_int, from_none], self.miss_grace_seconds)
         if self.missed_run is not None:
@@ -779,6 +792,8 @@ class JobDeclarationRefusal(Enum):
     unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
     `handler_keys`.
     invalid_cron: The `cron` expression does not parse.
+    invalid_schedule: The declaration sets neither `cron` nor `manual: true`, or sets both;
+    exactly one is required.
     unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
     setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
     threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
@@ -794,6 +809,7 @@ class JobDeclarationRefusal(Enum):
     DUPLICATE_NAME = "duplicate_name"
     INVALID_CRON = "invalid_cron"
     INVALID_NAME = "invalid_name"
+    INVALID_SCHEDULE = "invalid_schedule"
     LIVE_JOB_LIMIT_REACHED = "live_job_limit_reached"
     NAME_MANAGED_ELSEWHERE = "name_managed_elsewhere"
     NOT_STORED = "not_stored"
@@ -833,13 +849,13 @@ class Status(Enum):
 class JobDeclarationOutcome:
     """The result of one job declaration. A refused declaration changes no job
     and does not affect the runner's other declarations or handlers.
-    
+
     The job was created, or changed to match the declaration.
-    
+
     The job already matched the declaration; nothing was written.
-    
+
     The declaration was refused and no job was changed.
-    
+
     The job keeps following another declaration of the same name that a
     live session of this worker key announces (typically the previous
     version during a rolling deploy); this one is recorded as a conflict
@@ -850,7 +866,7 @@ class JobDeclarationOutcome:
     status: Status
     job_id: Optional[UUID] = None
     """The declared job.
-    
+
     The declared job, unchanged.
     """
     reason: Optional[JobDeclarationRefusal] = None

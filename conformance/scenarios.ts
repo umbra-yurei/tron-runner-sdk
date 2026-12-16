@@ -39,6 +39,9 @@ const DECLARED_HANDLER_KEY = "declared-handler";
 const DECLARED_JOB_NAME = "declared-nightly";
 const DECLARED_MESSAGE = "declared ok";
 const DECLARED_CRON = "0 30 5 * * *";
+const MANUAL_DECLARED_HANDLER_KEY = "manual-declared-handler";
+const MANUAL_DECLARED_JOB_NAME = "declared-on-demand";
+const MANUAL_DECLARED_MESSAGE = "manual declaration ok";
 const DECLARED_TIME_ZONE = "Europe/Stockholm";
 const DECLARED_DELIVERY_TIMEOUT_SECONDS = 30;
 const DECLARED_LATENESS_THRESHOLD_SECONDS = 600;
@@ -409,6 +412,32 @@ export const scenarios: Scenario[] = [
       const finished = await user.waitForRun(job.id, run.id, ["succeeded"], RUN_TIMEOUT_MS);
       checkEqual(finished.deliveries[0]?.outcome, "ok", "the declared run's recorded outcome");
       checkEqual(finished.deliveries[0]?.outcome_message, DECLARED_MESSAGE, "the declared run's recorded message");
+    },
+  },
+  {
+    name: "creates a manual declaration without a schedule and runs it on a trigger",
+    requires: "manual_declarations",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("declares-manual"),
+        handlers: [
+          declared(handler(MANUAL_DECLARED_HANDLER_KEY, "reply_ok", MANUAL_DECLARED_MESSAGE), {
+            name: MANUAL_DECLARED_JOB_NAME,
+            handler_key: MANUAL_DECLARED_HANDLER_KEY,
+            manual: true,
+          }),
+        ],
+      });
+      const job = await user.waitForJob(MANUAL_DECLARED_JOB_NAME, DECLARATION_WAIT_MS);
+      checkEqual(job.managed_by, "code", "the manual declared job's manager");
+      checkEqual(job.schedule.kind, "manual", "the manual declared job's schedule kind");
+      const run = await user.triggerRun(job.id);
+      await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      await adapter.expect("report_recorded");
+      const finished = await user.waitForRun(job.id, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.deliveries[0]?.outcome, "ok", "the manual declared run's recorded outcome");
+      checkEqual(finished.deliveries[0]?.outcome_message, MANUAL_DECLARED_MESSAGE, "the manual declared run's recorded message");
     },
   },
   {

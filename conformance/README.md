@@ -90,8 +90,8 @@ The Python adapter (`adapters/python/adapter.py`) uses the SDK's public API, so 
 virtualenv first: `python3 -m venv packages/python/.venv && packages/python/.venv/bin/pip install -e 'packages/python[dev]'`.
 
 Register it in [`adapters.json`](adapters.json) (`name`, `command`, `cwd` relative to the repository root, and an optional `build` command the runner executes once from `cwd` before launching: a compiled SDK builds its adapter there, because a `go run`/`cargo run` wrapper would leave an orphan child when the harness kills the adapter, and optional `capabilities`). A
-scenario that needs an optional SDK feature names the capability it requires (`AdapterCapability` in the schema, today
-only `declarations`); it runs for adapters that declare that capability and is printed as `skip … (skipped by capability)`
+scenario that needs an optional SDK feature names the capability it requires (`AdapterCapability` in the schema: scheduled
+`declarations` or `manual_declarations`); it runs for adapters that declare that capability and is printed as `skip … (skipped by capability)`
 for the rest, and the closing line counts the skipped cases. The release run takes each packed adapter's capabilities
 from this file. Before the first case the harness also asks the Tron under test which capabilities it speaks
 (`server-support.ts`: it announces an empty `jobs` list on a fresh worker key, and `announced` means Tron takes

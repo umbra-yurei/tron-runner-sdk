@@ -53,7 +53,8 @@ async function renderBindings(target: Target, bundle: Bundle): Promise<string> {
     rendererOptions: target.rendererOptions,
     leadingComments: [],
   });
-  const source = result.lines.join("\n") + "\n";
+  // Some quicktype renderers pad documentation comments with spaces. Keep committed generated files diff-clean.
+  const source = result.lines.map((line) => line.trimEnd()).join("\n") + "\n";
   return banner(target, bundle) + (target.postProcess ? target.postProcess(source) : source);
 }
 

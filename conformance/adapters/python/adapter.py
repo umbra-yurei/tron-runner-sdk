@@ -156,6 +156,8 @@ def delivery_mode(wire: protocol.DeliveryModeClass) -> DeliveryMode:
 
 def declaration(wire: protocol.JobDeclaration) -> JobDeclaration:
     """The harness's wire declaration, rebuilt through the SDK's public `JobDeclaration`."""
+    if wire.cron is None:
+        raise ValueError("this SDK adapter does not expose manual declarations")
     retry = wire.retry_policy
     return JobDeclaration(
         name=wire.name,

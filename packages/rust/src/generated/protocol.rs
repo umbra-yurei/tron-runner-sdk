@@ -209,12 +209,16 @@ pub struct AdapterRegistration {
 
 /// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
 /// run only for adapters that declare it and are reported as skipped by capability for the
-/// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
-/// in `announce.jobs` (`HandlerScript.declaration`).
+/// rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
+/// announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
+/// SDK can announce a declaration with `manual: true` and no cron expression.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AdapterCapability {
     Declarations,
+
+    #[serde(rename = "manual_declarations")]
+    ManualDeclarations,
 }
 
 /// Optional, at most once per connection, after `authenticated`: declares
@@ -290,7 +294,10 @@ pub struct RunnerAnnouncement {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobDeclaration {
     /// Cron expression with a seconds field, for example `0 30 5 * * *`.
-    pub cron: String,
+    /// Set exactly one of `cron` and `manual`; a declaration with neither or
+    /// both is refused as `invalid_schedule`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
 
@@ -306,6 +313,12 @@ pub struct JobDeclaration {
     /// Omitted means 60.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lateness_threshold_seconds: Option<i64>,
+
+    /// `true` declares a manual-only job: it has no schedule and runs only
+    /// when triggered. Omitted means false, so a declaration without
+    /// `manual` is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual: Option<bool>,
 
     /// Seconds a missed start may still be dispatched, within the scheduler's
     /// published window. Omitted means the scheduler default.
@@ -582,6 +595,8 @@ pub struct DeclaredVersion {
 /// unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
 /// `handler_keys`.
 /// invalid_cron: The `cron` expression does not parse.
+/// invalid_schedule: The declaration sets neither `cron` nor `manual: true`, or sets both;
+/// exactly one is required.
 /// unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
 /// setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
 /// threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
@@ -604,6 +619,9 @@ pub enum JobDeclarationRefusal {
 
     #[serde(rename = "invalid_name")]
     InvalidName,
+
+    #[serde(rename = "invalid_schedule")]
+    InvalidSchedule,
 
     #[serde(rename = "live_job_limit_reached")]
     LiveJobLimitReached,

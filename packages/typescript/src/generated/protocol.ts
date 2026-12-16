@@ -157,10 +157,11 @@ export interface AdapterRegistration {
 /**
  * An optional SDK feature an adapter declares it supports. Scenarios that need a capability
  * run only for adapters that declare it and are reported as skipped by capability for the
- * rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
- * in `announce.jobs` (`HandlerScript.declaration`).
+ * rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
+ * announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
+ * SDK can announce a declaration with `manual: true` and no cron expression.
  */
-export type AdapterCapability = "declarations";
+export type AdapterCapability = "declarations" | "manual_declarations";
 
 /**
  * Optional, at most once per connection, after `authenticated`: declares
@@ -228,8 +229,10 @@ export interface RunnerAnnouncement {
 export interface JobDeclaration {
     /**
      * Cron expression with a seconds field, for example `0 30 5 * * *`.
+     * Set exactly one of `cron` and `manual`; a declaration with neither or
+     * both is refused as `invalid_schedule`.
      */
-    cron:           string;
+    cron?:          null | string;
     delivery_mode?: null | DeliveryModeObject;
     /**
      * Seconds a runner has to accept a delivery; positive. Omitted means 30.
@@ -241,6 +244,12 @@ export interface JobDeclaration {
      * Omitted means 60.
      */
     lateness_threshold_seconds?: number | null;
+    /**
+     * `true` declares a manual-only job: it has no schedule and runs only
+     * when triggered. Omitted means false, so a declaration without
+     * `manual` is unchanged.
+     */
+    manual?: boolean;
     /**
      * Seconds a missed start may still be dispatched, within the scheduler's
      * published window. Omitted means the scheduler default.
@@ -462,6 +471,8 @@ export interface DeclaredVersion {
  * unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
  * `handler_keys`.
  * invalid_cron: The `cron` expression does not parse.
+ * invalid_schedule: The declaration sets neither `cron` nor `manual: true`, or sets both;
+ * exactly one is required.
  * unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
  * setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
  * threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
@@ -474,7 +485,7 @@ export interface DeclaredVersion {
  * not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
  * `announce`.
  */
-export type JobDeclarationRefusal = "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored" | (string & {}); // any other string: a value this SDK does not know, sent by a newer Tron
+export type JobDeclarationRefusal = "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "invalid_schedule" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored" | (string & {}); // any other string: a value this SDK does not know, sent by a newer Tron
 
 export type Status = "applied" | "unchanged" | "refused" | "conflict" | (string & {}); // any other string: a value this SDK does not know, sent by a newer Tron
 
@@ -1676,11 +1687,12 @@ const typeMap: any = {
         { json: "sdk_version", js: "sdk_version", typ: u(undefined, u(null, "")) },
     ], false),
     "JobDeclaration": o([
-        { json: "cron", js: "cron", typ: "" },
+        { json: "cron", js: "cron", typ: u(undefined, u(null, "")) },
         { json: "delivery_mode", js: "delivery_mode", typ: u(undefined, u(null, r("DeliveryModeObject"))) },
         { json: "delivery_timeout_seconds", js: "delivery_timeout_seconds", typ: u(undefined, u(0, null)) },
         { json: "handler_key", js: "handler_key", typ: "" },
         { json: "lateness_threshold_seconds", js: "lateness_threshold_seconds", typ: u(undefined, u(0, null)) },
+        { json: "manual", js: "manual", typ: u(undefined, true) },
         { json: "miss_grace_seconds", js: "miss_grace_seconds", typ: u(undefined, u(0, null)) },
         { json: "missed_run", js: "missed_run", typ: u(undefined, u(null, r("MissedRunObject"))) },
         { json: "name", js: "name", typ: "" },
@@ -1920,6 +1932,7 @@ const typeMap: any = {
     ],
     "AdapterCapability": [
         "declarations",
+        "manual_declarations",
     ],
     "Mode": [
         "advanced_at_least",
@@ -1957,6 +1970,7 @@ const typeMap: any = {
         "duplicate_name",
         "invalid_cron",
         "invalid_name",
+        "invalid_schedule",
         "live_job_limit_reached",
         "name_managed_elsewhere",
         "not_stored",

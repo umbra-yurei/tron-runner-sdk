@@ -153,6 +153,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listJobEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}/notification-rules": {
         parameters: {
             query?: never;
@@ -387,6 +403,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/selectable-organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every non-personal organization where the signed-in user is an active
+         *     member holding `tron:read`, so a client can offer an organization choice
+         *     before one is selected. It takes no `X-Cruma-Org`: discovery precedes the
+         *     choice. A service principal has no organization access, so it gets an
+         *     empty list rather than a refusal.
+         */
+        get: operations["listMyOrganizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notification-rules/default": {
         parameters: {
             query?: never;
@@ -540,6 +579,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/version.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public build identity used by deployment drift probes. */
+        get: operations["getVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -589,7 +645,8 @@ export interface components {
             id: string;
             last_run?: null | components["schemas"]["AdminLastRunResponse"];
             name: string;
-            schedule_expression: string;
+            /** @description Absent for a manual job, which has no schedule. */
+            schedule_expression?: string | null;
             schedule_kind: components["schemas"]["ScheduleKind"];
             target_kind: components["schemas"]["TargetKind"];
             /** Format: date-time */
@@ -704,7 +761,7 @@ export interface components {
          *     enum, not a bare string, so clients match on a value the compiler knows.
          * @enum {string}
          */
-        ApiErrorCode: "not_found" | "job_deleted" | "job_managed_by_hand" | "job_managed_by_code" | "job_managed_by_terraform" | "invalid_acting_org" | "forbidden" | "org_membership_unavailable" | "organization_members_unavailable" | "tron_feature_disabled" | "tron_feature_unavailable" | "mcp_unavailable" | "invalid_mcp_request" | "unknown_mcp_tool" | "invalid_job_configuration" | "invalid_notification_rule" | "blocked_webhook_target" | "invalid_worker_api_key_request" | "invalid_admin_usage_range" | "admin_scope_counts_too_large" | "test_event_needs_webhook_job" | "invalid_run_search" | "invalid_timing_range" | "timing_range_too_large" | "credential_generation_failed" | "webhook_signing_secret_unavailable" | "webhook_signing_secret_conflict" | "live_job_limit_reached" | "database_unavailable";
+        ApiErrorCode: "not_found" | "job_deleted" | "job_managed_by_hand" | "job_managed_by_code" | "job_managed_by_terraform" | "invalid_acting_org" | "forbidden" | "org_membership_unavailable" | "organization_members_unavailable" | "tron_feature_disabled" | "tron_feature_unavailable" | "mcp_unavailable" | "invalid_mcp_request" | "unknown_mcp_tool" | "invalid_job_configuration" | "invalid_notification_rule" | "blocked_webhook_target" | "invalid_worker_api_key_request" | "invalid_admin_usage_range" | "admin_scope_counts_too_large" | "test_event_needs_webhook_job" | "invalid_run_search" | "invalid_timing_range" | "credential_generation_failed" | "webhook_signing_secret_unavailable" | "webhook_signing_secret_conflict" | "live_job_limit_reached" | "database_unavailable";
         /**
          * @description How the backend authenticates requests.
          *
@@ -745,6 +802,18 @@ export interface components {
          * @enum {string}
          */
         DatabaseHealthStatus: "ready" | "unavailable";
+        /** @description What a runner's declaration did to its code-managed job. */
+        DeclarationChange: {
+            /** @enum {string} */
+            declaration: "created";
+        } | {
+            changes: components["schemas"]["JobFieldChange"][];
+            /** @enum {string} */
+            declaration: "changed";
+        } | {
+            /** @enum {string} */
+            declaration: "resumed";
+        };
         /**
          * @description One declaration of a job, identified by its hash, and the versions of a
          *     runner that announced it.
@@ -831,8 +900,12 @@ export interface components {
          *     worker key's labels, so it is not declared here.
          */
         JobDeclaration: {
-            /** @description Cron expression with a seconds field, for example `0 30 5 * * *`. */
-            cron: string;
+            /**
+             * @description Cron expression with a seconds field, for example `0 30 5 * * *`.
+             *     Set exactly one of `cron` and `manual`; a declaration with neither or
+             *     both is refused as `invalid_schedule`.
+             */
+            cron?: string | null;
             delivery_mode?: null | components["schemas"]["JobDeliveryMode"];
             /**
              * Format: int32
@@ -847,6 +920,12 @@ export interface components {
              *     Omitted means 60.
              */
             lateness_threshold_seconds?: number | null;
+            /**
+             * @description `true` declares a manual-only job: it has no schedule and runs only
+             *     when triggered. Omitted means false, so a declaration without
+             *     `manual` is unchanged.
+             */
+            manual?: boolean;
             /**
              * Format: int32
              * @description Seconds a missed start may still be dispatched, within the scheduler's
@@ -962,7 +1041,7 @@ export interface components {
             status: "conflict";
         };
         /** @description Why a job declaration was refused. */
-        JobDeclarationRefusal: "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
+        JobDeclarationRefusal: "invalid_name" | "duplicate_name" | "unknown_handler_key" | "invalid_cron" | "invalid_schedule" | "unknown_time_zone" | "setting_out_of_range" | "name_managed_elsewhere" | "live_job_limit_reached" | "not_stored";
         /** @description What Tron did with one job declaration of an `announce`. */
         JobDeclarationResult: {
             /** @description The declaration's `name`, as sent. */
@@ -992,6 +1071,212 @@ export interface components {
             count: number;
             /** @enum {string} */
             mode: "advanced_at_least";
+        };
+        /** @description One recorded change, as owners read it. */
+        JobEvent: {
+            actor: components["schemas"]["JobEventActor"];
+            context: components["schemas"]["JobEventContext"];
+            details: components["schemas"]["JobEventDetails"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Server time of the change.
+             */
+            occurred_at: string;
+        };
+        /**
+         * @description Who made a recorded change. Names and emails are snapshots taken when the
+         *     change was made, so the record still reads after the person leaves.
+         */
+        JobEventActor: {
+            email?: string | null;
+            /** @enum {string} */
+            kind: "user";
+            name?: string | null;
+            subject: string;
+        } | {
+            /** @enum {string} */
+            kind: "service";
+            name?: string | null;
+            subject: string;
+        } | {
+            /** @enum {string} */
+            kind: "terraform";
+            principal: components["schemas"]["TerraformPrincipal"];
+        } | {
+            declaration_hash: string;
+            /** @enum {string} */
+            kind: "worker_key";
+            /** @description The worker key's name when the change was made. */
+            name: string;
+            runner_version?: string | null;
+            sdk_version?: string | null;
+            /** Format: uuid */
+            worker_key_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "system";
+        };
+        /** @description The acting context an event was recorded in. */
+        JobEventContext: {
+            /** @enum {string} */
+            kind: "personal";
+        } | {
+            /** @enum {string} */
+            kind: "organization";
+            organization_id: string;
+        };
+        /** @description What a recorded change did; the `kind` matches the event's kind. */
+        JobEventDetails: {
+            /** @enum {string} */
+            kind: "created";
+            managed_by: components["schemas"]["JobManager"];
+        } | {
+            changes: components["schemas"]["JobFieldChange"][];
+            /** @enum {string} */
+            kind: "updated";
+        } | {
+            from: components["schemas"]["JobVisibility"];
+            /** @enum {string} */
+            kind: "visibility_changed";
+            to: components["schemas"]["JobVisibility"];
+        } | {
+            from: components["schemas"]["JobManager"];
+            /** @enum {string} */
+            kind: "adopted";
+            to: components["schemas"]["JobManager"];
+        } | {
+            from: components["schemas"]["JobManager"];
+            /** @enum {string} */
+            kind: "released";
+        } | {
+            /** @enum {string} */
+            kind: "deleted";
+        } | {
+            /** @enum {string} */
+            kind: "restored";
+        } | {
+            from: components["schemas"]["NotificationRulesSummary"];
+            /** @enum {string} */
+            kind: "notification_rules_changed";
+            to: components["schemas"]["NotificationRulesSummary"];
+        } | {
+            /** @enum {string} */
+            kind: "run_triggered";
+            /** @description Whether the owner asked to run despite the job's overlap policy. */
+            run_anyway: boolean;
+            /**
+             * Format: uuid
+             * @description The admitted run.
+             */
+            run_id: string;
+        } | {
+            change: components["schemas"]["DeclarationChange"];
+            /** @enum {string} */
+            kind: "declared";
+        } | {
+            /** @enum {string} */
+            kind: "no_longer_declared";
+            /** @description Whether Tron paused the job; `false` when it was already paused. */
+            paused: boolean;
+        };
+        /**
+         * @description A newest-first page of a job's history: who changed it, when, and what
+         *     changed.
+         */
+        JobEventPageResponse: {
+            events: components["schemas"]["JobEvent"][];
+            /**
+             * Format: date-time
+             * @description Present when the job predates history recording: changes made before
+             *     this instant were not recorded. Absent when the history is complete.
+             */
+            history_recorded_since?: string | null;
+            /** Format: int64 */
+            page: number;
+            /** Format: int64 */
+            page_size: number;
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One declared field's old and new value. */
+        JobFieldChange: {
+            /** @enum {string} */
+            field: "name";
+            from: string;
+            to: string;
+        } | {
+            /** @enum {string} */
+            field: "target";
+            from: components["schemas"]["JobTarget"];
+            to: components["schemas"]["JobTarget"];
+        } | {
+            /** @enum {string} */
+            field: "schedule";
+            from: components["schemas"]["JobSchedule"];
+            to: components["schemas"]["JobSchedule"];
+        } | {
+            /** @enum {string} */
+            field: "time_zone";
+            from?: string | null;
+            to?: string | null;
+        } | {
+            /** @enum {string} */
+            field: "missed_run";
+            from: components["schemas"]["JobMissedRun"];
+            to: components["schemas"]["JobMissedRun"];
+        } | {
+            /** @enum {string} */
+            field: "delivery_timeout_seconds";
+            /** Format: int32 */
+            from: number;
+            /** Format: int32 */
+            to: number;
+        } | {
+            /** @enum {string} */
+            field: "lateness_threshold_seconds";
+            /** Format: int32 */
+            from: number;
+            /** Format: int32 */
+            to: number;
+        } | {
+            /** @enum {string} */
+            field: "miss_grace_seconds";
+            /** Format: int32 */
+            from?: number | null;
+            /** Format: int32 */
+            to?: number | null;
+        } | {
+            /** @enum {string} */
+            field: "overlap_policy";
+            from: components["schemas"]["OverlapPolicy"];
+            to: components["schemas"]["OverlapPolicy"];
+        } | {
+            /** @enum {string} */
+            field: "delivery_mode";
+            from: components["schemas"]["JobDeliveryMode"];
+            to: components["schemas"]["JobDeliveryMode"];
+        } | {
+            /** @enum {string} */
+            field: "retry_policy";
+            from: components["schemas"]["RetryPolicy"];
+            to: components["schemas"]["RetryPolicy"];
+        } | {
+            /** @enum {string} */
+            field: "required_labels";
+            from: components["schemas"]["RunnerLabelSet"];
+            to: components["schemas"]["RunnerLabelSet"];
+        } | {
+            /** @enum {string} */
+            field: "webhook_body_template";
+            from?: string | null;
+            to?: string | null;
+        } | {
+            change: components["schemas"]["WebhookHeaderChange"];
+            /** @enum {string} */
+            field: "webhook_header";
+            name: string;
         };
         /**
          * @description How a job's most recent run stands. Carries no delivery detail, runner
@@ -1222,7 +1507,9 @@ export interface components {
         };
         /**
          * @description A future execution schedule. Intervals are expressed in whole seconds so
-         *     they round-trip precisely through Postgres' checked integer column.
+         *     they round-trip precisely through Postgres' checked integer column. A
+         *     manual job has no schedule: it never fires on its own and runs only when
+         *     triggered, so it has no next run, and no missed or late occurrences.
          */
         JobSchedule: {
             expression: string;
@@ -1233,6 +1520,9 @@ export interface components {
             kind: "interval";
             /** Format: int32 */
             seconds: number;
+        } | {
+            /** @enum {string} */
+            kind: "manual";
         };
         /** @description Where a job sends its run. Webhook URLs are never used for runner jobs. */
         JobTarget: {
@@ -1249,8 +1539,15 @@ export interface components {
             bucket: components["schemas"]["TimingBucket"];
             /** @description Ascending; buckets without a completed run are omitted. */
             buckets: components["schemas"]["TimingBucketResponse"][];
+            /**
+             * Format: date-time
+             * @description Earliest instant for which the response's durable history is complete.
+             */
+            coverage_started_at: string;
             /** Format: date-time */
             from: string;
+            /** @description Outcomes of all executed runs in the covered part of the range. */
+            outcomes: components["schemas"]["TimingOutcomeCountsResponse"];
             /** @description Ordered by runner name. Empty for a webhook job. */
             runners: components["schemas"]["RunnerTimingResponse"][];
             /** Format: date-time */
@@ -1389,6 +1686,31 @@ export interface components {
         };
         /** @enum {string} */
         NotificationChannelKind: "email" | "webhook";
+        /**
+         * @description One notification channel as history records it: its kind and shape, never
+         *     its destination. Webhook URLs, signing secrets, email addresses and
+         *     selected members are not part of it.
+         */
+        NotificationChannelSummary: {
+            /**
+             * Format: int32
+             * @description How many distinct literal addresses the channel sends to.
+             */
+            address_count: number;
+            /** @enum {string} */
+            kind: "email";
+            /**
+             * Format: int32
+             * @description How many distinct organization members the channel sends to.
+             */
+            member_count: number;
+        } | {
+            /** @description Whether deliveries are signed. The secret is never recorded. */
+            has_signing_secret: boolean;
+            /** @enum {string} */
+            kind: "webhook";
+            payload_format: components["schemas"]["NotificationPayloadFormat"];
+        };
         NotificationChannelWrite: {
             addresses?: string[];
             /** @enum {string} */
@@ -1430,12 +1752,46 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description A notification rule as history records it. */
+        NotificationRuleSummary: {
+            /**
+             * @description Channels in a fixed order, so two rules that notify the same way have
+             *     the same summary.
+             */
+            channels: components["schemas"]["NotificationChannelSummary"][];
+            /** @description Events notified on, distinct and in a fixed order. */
+            events: components["schemas"]["NotificationEvent"][];
+            /** Format: int32 */
+            reminder_interval_seconds?: number | null;
+        };
         NotificationRuleWrite: {
             channels: components["schemas"]["NotificationChannelWrite"][];
             /** @description Events to notify on; at least one, duplicates ignored. */
             events: components["schemas"]["NotificationEvent"][];
             /** Format: int32 */
             reminder_interval_seconds?: number | null;
+        };
+        /**
+         * @description A job's effective notification configuration as history records it, and
+         *     where it comes from. Row ids and timestamps are not part of it. Two
+         *     configurations that differ only in a channel's destination or recipients
+         *     have the same summary; whether a change happened at all is decided by
+         *     [`EffectiveNotificationRules::same_effect`].
+         */
+        NotificationRulesSummary: {
+            rule: components["schemas"]["NotificationRuleSummary"];
+            /** @enum {string} */
+            source: "job_rule";
+        } | {
+            rule: components["schemas"]["NotificationRuleSummary"];
+            /** @enum {string} */
+            source: "owner_default";
+        } | {
+            /** @enum {string} */
+            source: "opted_out";
+        } | {
+            /** @enum {string} */
+            source: "none";
         };
         NotificationTestSendOutcome: {
             /** Format: uuid */
@@ -1590,6 +1946,18 @@ export interface components {
             status_reason?: null | components["schemas"]["RunStatusReason"];
             timings: components["schemas"]["RunTimingResponse"];
             trigger: components["schemas"]["RunTrigger"];
+        };
+        /**
+         * @description How a webhook header stood on one side of a change. A secret header's
+         *     value is never recorded.
+         */
+        RecordedWebhookHeader: {
+            value: string;
+            /** @enum {string} */
+            visibility: "public";
+        } | {
+            /** @enum {string} */
+            visibility: "secret";
         };
         /** @description Why `report` was rejected. */
         ReportRejection: "unknown_delivery" | "wrong_secret" | "not_in_flight";
@@ -2038,7 +2406,7 @@ export interface components {
             worker_api_key_id: string;
         };
         /** @enum {string} */
-        ScheduleKind: "cron" | "interval";
+        ScheduleKind: "cron" | "interval" | "manual";
         /**
          * @description One customer scope as the admin reads key it: a personal owner's user
          *     public id, or a shared organization's public id.
@@ -2175,6 +2543,22 @@ export interface components {
         /** @enum {string} */
         TargetKind: "webhook" | "runner";
         /**
+         * @description The authenticated principal that carried a Terraform write, as recorded
+         *     at the time of the change.
+         */
+        TerraformPrincipal: {
+            email?: string | null;
+            /** @enum {string} */
+            kind: "user";
+            name?: string | null;
+            subject: string;
+        } | {
+            /** @enum {string} */
+            kind: "service";
+            name?: string | null;
+            subject: string;
+        };
+        /**
          * @description The width of one graph bucket, aligned to UTC.
          * @enum {string}
          */
@@ -2194,8 +2578,29 @@ export interface components {
             /** @description Scheduled occurrence until the run or delivery finished. */
             total: components["schemas"]["DurationSummaryResponse"];
         };
+        /** @description Executed-run outcomes represented by the timing statistics. */
+        TimingOutcomeCountsResponse: {
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            succeeded: number;
+            /** Format: int64 */
+            timed_out: number;
+        };
         /** @enum {string} */
         UsageBucket: "day" | "week" | "month";
+        /** @description One organization the signed-in user may select with `X-Cruma-Org`. */
+        UserOrganizationResponse: {
+            name: string;
+            /** @description The value to send as `X-Cruma-Org` to act in this organization. */
+            org_id: components["schemas"]["OrgId"];
+        };
+        /** @description Build identity returned by [`version`]. */
+        VersionResponse: {
+            commit: string;
+            service: string;
+            version: string;
+        };
         /**
          * @description One outbound request of a webhook run: when it was made and how it ended.
          *     Never carries the URL, a header or signing value, or error text from the
@@ -2249,6 +2654,24 @@ export interface components {
          * @enum {string}
          */
         WebhookDeliveryIdentity: "run_id";
+        /** @description What happened to one webhook header. */
+        WebhookHeaderChange: {
+            /** @enum {string} */
+            change: "added";
+            to: components["schemas"]["RecordedWebhookHeader"];
+        } | {
+            /** @enum {string} */
+            change: "removed";
+            from: components["schemas"]["RecordedWebhookHeader"];
+        } | {
+            /** @enum {string} */
+            change: "changed";
+            from: components["schemas"]["RecordedWebhookHeader"];
+            to: components["schemas"]["RecordedWebhookHeader"];
+        } | {
+            /** @enum {string} */
+            change: "secret_value_changed";
+        };
         WebhookHeaderRequest: {
             name: string;
             value: string;
@@ -3073,6 +3496,61 @@ export interface operations {
             };
             /** @description The job is deleted; restore it first */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The database is unavailable */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    listJobEvents: {
+        parameters: {
+            query?: {
+                /** @description Zero-based page number. Negative values select the first page. */
+                page?: number;
+                /**
+                 * @description Events per page, at most 100. Values are clamped to keep a single
+                 *     response bounded.
+                 */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Job id */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A newest-first page of the job's history, including for a deleted job */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobEventPageResponse"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3975,7 +4453,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Execution and total duration percentiles of the job's completed runs, per time bucket and per runner key. A duration a run or delivery lacks timestamps for is left out of its metric */
+            /** @description Durable execution and total duration percentiles of the job's completed runs, per time bucket and per runner key. A duration a run or delivery lacks timestamps for is left out of its metric */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3984,7 +4462,7 @@ export interface operations {
                     "application/json": components["schemas"]["JobTimingStatsResponse"];
                 };
             };
-            /** @description The range is invalid or covers too many runs */
+            /** @description The range is invalid or longer than 366 days */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4510,6 +4988,42 @@ export interface operations {
              * @description Membership of the named organization could not be determined, so the
              *     request was refused
              */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    listMyOrganizations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Organizations the caller may act in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOrganizationResponse"][];
+                };
+            };
+            /** @description Missing, expired or otherwise invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Organization membership could not be determined */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -5229,6 +5743,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    getVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Build identity */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionResponse"];
                 };
             };
         };

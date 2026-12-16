@@ -209,6 +209,7 @@ class Runner {
           concurrency_capacity: this.config.concurrency_capacity,
           display_name: this.config.display_name,
           handler_keys: this.config.handlers.map((handler) => handler.handler_key),
+          jobs: this.config.handlers.flatMap((handler) => (handler.declaration === undefined || handler.declaration === null ? [] : [handler.declaration])),
           protocol_version: PROTOCOL_VERSION,
           runner_version: this.config.runner_version,
           sdk_version: SDK_VERSION,
