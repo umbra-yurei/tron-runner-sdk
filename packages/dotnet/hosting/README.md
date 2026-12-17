@@ -63,9 +63,9 @@ Tron remains the authority and still validates every declaration it receives.
 - **Jobs have no `HttpContext`.** A run is not a request: its scope is a fresh DI scope, so `IHttpContextAccessor.HttpContext`
   is `null` and request-scoped state does not exist. Pass what a job needs through `TronJobContext`, configuration or a service.
 - **Scale-to-zero hosts miss runs.** The runner only receives work while the process is up. On a host that stops idle
-  instances, declare `MissedRun = MissedRun.DeferUntilRunner(limit: ...)` so Tron pushes the missed run when a runner
+  instances, set `MissedRunLimit` on the job, for example `[TronJob("send-report", Cron = "0 30 5 * * *", MissedRunLimit = 3)]`, so Tron pushes the missed run when a runner
   connects again, or keep one instance warm.
-- **Replicas share one job.** Run N replicas with the same worker key and declare `DeliveryMode = DeliveryMode.OneRunner`;
+- **Replicas share one job.** Run N replicas with the same worker key. `Delivery` defaults to `TronDelivery.OneRunner` (setting it explicitly is optional), so
   Tron sends each run to one of them, so no lock table in your database is needed.
 - **Separate environments by worker key or labels.** Use a worker key per environment (staging and production never share
   one), or give each environment's runner distinct `Labels`.

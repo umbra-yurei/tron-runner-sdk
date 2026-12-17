@@ -50,6 +50,7 @@ that directory across restarts and out of source control.
 | `Tron:Url` | `https://tron.cruma.io` | The Tron to connect to. |
 | `Tron:WorkerKey` | user secrets or `Tron__WorkerKey` | The worker key's token. |
 | `Tron:SecretDirectory` | `.tron-secrets` | Where delivery secrets are kept until their result is reported. |
+| `ConnectionStrings:Reports` | `Data Source=reports.db` | The SQLite database the jobs write to. |
 | `Tron:Jobs:send-report:Cron` | `0 0 6 * * ?` | Replaces the `[TronJob]` attribute's cron for `send-report`. |
 
 Every job's effective cron is checked against Tron's cron grammar when the host starts. A bad expression stops startup

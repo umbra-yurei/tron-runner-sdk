@@ -10,7 +10,7 @@ builder.Services.AddScoped<IReportService, ReportService>();
 // A scoped DbContext. A job resolves it from its run's DI scope, exactly like a request handler does, so each run gets
 // its own instance. The connection string comes from configuration (ConnectionStrings:Reports).
 builder.Services.AddDbContext<ReportDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("Reports") ?? "Data Source=reports.db"));
+    options.UseSqlite(builder.Configuration.GetConnectionString("Reports")));
 
 // /healthz reports the runner: Healthy while connected with every declaration applied, Degraded otherwise. It is
 // never Unhealthy unless you set FailureStatus, so a Tron outage does not make the platform restart the app.
