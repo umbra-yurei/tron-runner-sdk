@@ -25,9 +25,15 @@ public static class TronRunnerServiceCollectionExtensions
         services.AddOptions<TronRunnerOptions>().Bind(configuration).ValidateOnStart();
         services.TryAddSingleton<TronJobRegistry>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<TronRunnerOptions>, TronRunnerOptionsValidator>());
-        services.TryAddSingleton(new TronRunnerConfigurationPath(configuration is IConfigurationSection section ? section.Path : string.Empty));
+        var path = new TronRunnerConfigurationPath(configuration is IConfigurationSection section ? section.Path : string.Empty);
+        services.TryAddSingleton(path);
 
-        if (configuration.GetValue<bool?>(nameof(TronRunnerOptions.Enabled)) ?? true)
+        var enabled = configuration.GetValue<bool?>(nameof(TronRunnerOptions.Enabled)) ?? true;
+        services.TryAddSingleton(provider => new TronRunnerHealth(
+            enabled,
+            path.Key(nameof(TronRunnerOptions.Enabled)),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+        if (enabled)
         {
             services.TryAddSingleton<ISecretStore>(provider =>
                 new FileSecretStore(provider.GetRequiredService<IOptions<TronRunnerOptions>>().Value.SecretDirectory

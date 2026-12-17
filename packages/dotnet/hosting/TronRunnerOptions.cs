@@ -36,6 +36,14 @@ public sealed class TronRunnerOptions
     public string? DisplayName { get; set; }
 
     /// <summary>
+    /// Whether a declaration Tron refuses stops the host (default <c>false</c>). Off, a refused declaration is logged,
+    /// reported by the health check and changes no job, while the runner keeps serving its other jobs. On, the runner
+    /// logs it as critical and calls <see cref="Microsoft.Extensions.Hosting.IHostApplicationLifetime.StopApplication"/>,
+    /// so a deploy whose job configuration Tron will not take does not keep running.
+    /// </summary>
+    public bool FailOnRefusedDeclaration { get; set; }
+
+    /// <summary>
     /// Per-job overrides keyed by the job's name (<c>Tron:Jobs:send-report:Cron</c>). A value set here wins over the
     /// <see cref="TronJobAttribute"/>. A key that names no registered job fails validation.
     /// </summary>
