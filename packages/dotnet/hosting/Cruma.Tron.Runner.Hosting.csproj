@@ -31,6 +31,9 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <!-- AddTronRunnerCheck: IHealthChecksBuilder lives here, not in the .Abstractions package; it depends on the
+         Microsoft.Extensions abstractions only, never on ASP.NET Core. -->
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="8.0.11" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../src/Cruma.Tron.Runner.csproj" />

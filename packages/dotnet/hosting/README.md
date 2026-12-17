@@ -44,7 +44,7 @@ builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
 to Tron. Pass a `TronJobContext` object initializer to seed a run id or scheduled time in tests.
 
 `Tron` configuration: `Url`, `WorkerKey`, `SecretDirectory`, and optionally `Enabled` (default `true`), `Labels`,
-`ConcurrencyCapacity` (default 1), `DisplayName` and `Jobs:<name>:Cron` / `Jobs:<name>:TimeZone` overrides. The options
+`ConcurrencyCapacity` (default 1), `DisplayName`, `FailOnRefusedDeclaration` (default `false`, see [Health check](#health-check)) and `Jobs:<name>:Cron` / `Jobs:<name>:TimeZone` overrides. The options
 are validated when the host starts. The runner connects in the background, resolves each job from a fresh DI scope per
 run, reports runs an earlier process left unreported, and finishes in-flight runs on shutdown.
 
@@ -54,6 +54,34 @@ day of week 1 (Sunday) to 7 (Saturday), `?` only in the day fields, no `L`, `W` 
 fails startup with an `OptionsValidationException` naming the job and the expression, for example
 `job 'send-report': Tron:Jobs:send-report:Cron '0 30 5 * *' is not a cron expression Tron accepts`. This check fails fast;
 Tron remains the authority and still validates every declaration it receives.
+
+## Health check
+
+`AddTronRunnerCheck` adds the runner to the host's health checks. It needs only `Microsoft.Extensions.Diagnostics.HealthChecks`,
+not ASP.NET Core; expose it however the app exposes health, for example with `MapHealthChecks`:
+
+```csharp
+builder.Services.AddHealthChecks()
+    .AddTronRunnerCheck(options => options.Tags.Add("ready"));
+```
+
+| State | Reported |
+| --- | --- |
+| Connected, every declaration `applied` or `unchanged` | Healthy |
+| `Tron:Enabled` is `false` | Healthy, described as disabled |
+| A declaration in `conflict` for less than `ConflictWindow` (default 5 minutes, so a rolling deploy stays Healthy) | Healthy, the job named in the description |
+| A declaration in `conflict` for longer than `ConflictWindow` | Degraded |
+| Not connected (connecting, unreachable, reconnecting, refused) or a declaration `refused` | `FailureStatus` (default Degraded) |
+
+The check is never Unhealthy unless you set `FailureStatus = HealthStatus.Unhealthy`, which makes a disconnect or a
+refused declaration Unhealthy; a persisting conflict stays Degraded. The description names the refused and conflicting
+jobs, and the data carries them under the keys on `TronRunnerHealthCheckData` (`connected`, `refused` as
+`name (reason)`, `conflicting`, `unrecognized`). Set `Name` (default `tron-runner`) to register it under another name.
+The conflict's age is measured with the host's `TimeProvider` when one is registered.
+
+A refused declaration changes no job and leaves the runner serving its other jobs. To stop the app instead, so a deploy
+whose job configuration Tron will not take does not keep running, set `Tron:FailOnRefusedDeclaration` to `true`: the
+runner logs the refusal as critical and stops the host through `IHostApplicationLifetime.StopApplication`.
 
 ## Traces and metrics
 
