@@ -101,16 +101,49 @@ public sealed class DeclarationTests : IAsyncLifetime
         Assert.Null(hourly.RetryPolicy);
     }
 
-    // The announced bytes of two cron declarations, captured from the SDK before manual declarations existed. Tron
-    // hashes what it receives, so a cron declaration must keep sending exactly these bytes.
-    private const string CronDeclarationsBeforeManual =
-        "\"jobs\":[{\"cron\":\"0 30 5 * * *\",\"delivery_mode\":{\"mode\":\"advanced_at_least\",\"count\":2},\"delivery_timeout_seconds\":45,"
-        + "\"handler_key\":\"nightly\",\"lateness_threshold_seconds\":600,\"miss_grace_seconds\":120,\"missed_run\":{\"policy\":\"deferred_until_runner\",\"limit\":2},"
-        + "\"name\":\"nightly\",\"notifications\":{\"events\":[\"failed\",\"missed\"],\"reminder_interval_seconds\":3600},\"overlap_policy\":\"skip\","
-        + "\"retry_policy\":{\"backoff\":\"exponential\",\"backoff_seconds\":30,\"max_attempts\":3,\"max_backoff_seconds\":600,\"on_accept_timeout\":false,"
-        + "\"on_disconnect\":false,\"on_err\":true,\"on_interrupted\":false,\"on_network_error\":false,\"on_retryable_status\":false,\"on_timeout\":false,"
-        + "\"record_response_excerpt\":false,\"response_excerpt_max_bytes\":512},\"time_zone\":\"Europe/Stockholm\"},"
-        + "{\"cron\":\"0 0 * * * *\",\"handler_key\":\"hourly\",\"name\":\"hourly\"}]";
+    // The two cron declarations below as the SDK sent them before manual declarations existed: only the fields that
+    // existed then, serialized by the generated bindings. Tron hashes what it receives, so a cron declaration must keep
+    // sending exactly these bytes; a `manual` member, even `false`, would change them.
+    private static string CronDeclarationsBeforeManual() => JsonSerializer.Serialize(
+        new List<Cruma.Tron.Runner.Generated.JobDeclaration>
+        {
+            new()
+            {
+                Cron = "0 30 5 * * *",
+                DeliveryMode = new DeliveryModeClass { Mode = Mode.AdvancedAtLeast, Count = 2 },
+                DeliveryTimeoutSeconds = 45,
+                HandlerKey = "nightly",
+                LatenessThresholdSeconds = 600,
+                MissGraceSeconds = 120,
+                MissedRun = new MissedRunClass { Policy = Policy.DeferredUntilRunner, Limit = 2 },
+                Name = "nightly",
+                Notifications = new JobDeclarationNotifications
+                {
+                    Events = [NotificationEventElement.Failed, NotificationEventElement.Missed],
+                    ReminderIntervalSeconds = 3600,
+                },
+                OverlapPolicy = OverlapPolicyEnum.Skip,
+                RetryPolicy = new RetryPolicy
+                {
+                    Backoff = RetryBackoffEnum.Exponential,
+                    BackoffSeconds = 30,
+                    MaxAttempts = 3,
+                    MaxBackoffSeconds = 600,
+                    OnAcceptTimeout = false,
+                    OnDisconnect = false,
+                    OnErr = true,
+                    OnInterrupted = false,
+                    OnNetworkError = false,
+                    OnRetryableStatus = false,
+                    OnTimeout = false,
+                    RecordResponseExcerpt = false,
+                    ResponseExcerptMaxBytes = 512,
+                },
+                TimeZone = "Europe/Stockholm",
+            },
+            new() { Cron = "0 0 * * * *", HandlerKey = "hourly", Name = "hourly" },
+        },
+        Converter.Settings);
 
     [Fact]
     public async Task ACronDeclarationIsAnnouncedByteForByteAsBeforeManualDeclarations()
@@ -136,8 +169,7 @@ public sealed class DeclarationTests : IAsyncLifetime
         var raw = await server.WaitAsync(TimeSpan.FromSeconds(10));
         await runner.StopAsync();
 
-        Assert.Contains(CronDeclarationsBeforeManual, raw, StringComparison.Ordinal);
-        Assert.DoesNotContain("\"manual\"", raw, StringComparison.Ordinal);
+        Assert.Contains(CronDeclarationsBeforeManual(), raw, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -152,10 +184,13 @@ public sealed class DeclarationTests : IAsyncLifetime
         var raw = await server.WaitAsync(TimeSpan.FromSeconds(10));
         await runner.StopAsync();
 
-        Assert.Contains(
-            "\"jobs\":[{\"handler_key\":\"rebuild-index\",\"manual\":true,\"name\":\"rebuild-index\"},{\"cron\":\"0 0 * * * *\",\"handler_key\":\"hourly\",\"name\":\"hourly\"}]",
-            raw,
-            StringComparison.Ordinal);
+        var jobs = AnnounceFrame.FromJson(raw).Announcement.Jobs;
+        Assert.Equal(new[] { "rebuild-index", "hourly" }, jobs.Select(job => job.Name));
+        Assert.Equal("rebuild-index", jobs[0].HandlerKey);
+        Assert.True(jobs[0].Manual);
+        Assert.Null(jobs[0].Cron);
+        Assert.Equal("0 0 * * * *", jobs[1].Cron);
+        Assert.Null(jobs[1].Manual);
     }
 
     [Fact]
@@ -357,7 +392,8 @@ public sealed class DeclarationTests : IAsyncLifetime
         var (withManual, scheduledOnly) = await server.WaitAsync(TimeSpan.FromSeconds(10));
         await runner.StopAsync();
 
-        Assert.Contains("\"manual\":true", withManual);
+        var sentFirst = AnnounceFrame.FromJson(withManual).Announcement.Jobs;
+        Assert.Equal(new[] { ("on-demand", (bool?)true), ("hourly", null) }, sentFirst.Select(job => (job.Name, job.Manual)));
         var announcement = AnnounceFrame.FromJson(scheduledOnly).Announcement;
         Assert.Equal(new[] { "hourly", "on-demand" }, announcement.HandlerKeys);
         Assert.Equal(new[] { "hourly" }, announcement.Jobs.Select(job => job.Name));
@@ -403,7 +439,7 @@ public sealed class DeclarationTests : IAsyncLifetime
 
         Assert.Equal(2, AnnounceFrame.FromJson(announces[0]).Announcement.Jobs.Count);
         Assert.Equal(new[] { "hourly" }, AnnounceFrame.FromJson(announces[1]).Announcement.Jobs.Select(job => job.Name));
-        Assert.DoesNotContain("\"jobs\"", announces[2]);
+        Assert.Null(AnnounceFrame.FromJson(announces[2]).Announcement.Jobs);
         Assert.Null(fault);
         var entry = Assert.Single(logger.Entries);
         Assert.Equal((LogLevel.Warning, "declarations not supported by this server"), (entry.Level, entry.Message));
