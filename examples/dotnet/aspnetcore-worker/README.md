@@ -7,6 +7,10 @@ A minimal ASP.NET Core app that runs a Tron runner with
 - a `[TronJob]` class, `SendReportJob`, that gets `IReportService` through its constructor;
 - `app.MapTronJob(...)` declaring the `hourly-summary` job from a delegate whose `IReportService` parameter comes from
   dependency injection;
+- a scoped `ReportDbContext` (SQLite, `ConnectionStrings:Reports`) used by the job through `IReportService`, so each run
+  gets its own context from its DI scope;
+- `/healthz`, from `AddHealthChecks().AddTronRunnerCheck()`: Healthy while the runner is connected with every declaration
+  applied, Degraded otherwise (never Unhealthy by default);
 - `appsettings.json` with `Tron:Url`, `Tron:SecretDirectory` and a `Tron:Jobs:send-report:Cron` override.
 
 When it starts, the runner connects to Tron in the background and declares both jobs. Tron creates them, or updates them
@@ -31,7 +35,8 @@ to match, as jobs managed by code. Each run is resolved from its own DI scope, a
    ```
    The log shows `declared job send-report applied` and `declared job hourly-summary applied`, then
    `Tron runner connected`.
-5. **Trigger a job.** Open `send-report` or `hourly-summary` on Tron's **Jobs** page and choose **Run now**. The sample
+5. **Check health.** `curl http://localhost:5000/healthz` prints `Healthy` once the runner is connected (use the URL `dotnet run` logs).
+6. **Trigger a job.** Open `send-report` or `hourly-summary` on Tron's **Jobs** page and choose **Run now**. The sample
    logs the run, and the run's page shows it succeeded with the job's `Ok` message.
 
 Stopping the app (Ctrl+C) finishes in-flight runs and reports them before the runner disconnects. Delivery secrets are
@@ -45,6 +50,7 @@ that directory across restarts and out of source control.
 | `Tron:Url` | `https://tron.cruma.io` | The Tron to connect to. |
 | `Tron:WorkerKey` | user secrets or `Tron__WorkerKey` | The worker key's token. |
 | `Tron:SecretDirectory` | `.tron-secrets` | Where delivery secrets are kept until their result is reported. |
+| `ConnectionStrings:Reports` | `Data Source=reports.db` | The SQLite database the jobs write to. |
 | `Tron:Jobs:send-report:Cron` | `0 0 6 * * ?` | Replaces the `[TronJob]` attribute's cron for `send-report`. |
 
 Every job's effective cron is checked against Tron's cron grammar when the host starts. A bad expression stops startup
