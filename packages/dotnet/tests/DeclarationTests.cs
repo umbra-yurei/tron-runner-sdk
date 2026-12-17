@@ -101,6 +101,79 @@ public sealed class DeclarationTests : IAsyncLifetime
         Assert.Null(hourly.RetryPolicy);
     }
 
+    // The announced bytes of two cron declarations, captured from the SDK before manual declarations existed. Tron
+    // hashes what it receives, so a cron declaration must keep sending exactly these bytes.
+    private const string CronDeclarationsBeforeManual =
+        "\"jobs\":[{\"cron\":\"0 30 5 * * *\",\"delivery_mode\":{\"mode\":\"advanced_at_least\",\"count\":2},\"delivery_timeout_seconds\":45,"
+        + "\"handler_key\":\"nightly\",\"lateness_threshold_seconds\":600,\"miss_grace_seconds\":120,\"missed_run\":{\"policy\":\"deferred_until_runner\",\"limit\":2},"
+        + "\"name\":\"nightly\",\"notifications\":{\"events\":[\"failed\",\"missed\"],\"reminder_interval_seconds\":3600},\"overlap_policy\":\"skip\","
+        + "\"retry_policy\":{\"backoff\":\"exponential\",\"backoff_seconds\":30,\"max_attempts\":3,\"max_backoff_seconds\":600,\"on_accept_timeout\":false,"
+        + "\"on_disconnect\":false,\"on_err\":true,\"on_interrupted\":false,\"on_network_error\":false,\"on_retryable_status\":false,\"on_timeout\":false,"
+        + "\"record_response_excerpt\":false,\"response_excerpt_max_bytes\":512},\"time_zone\":\"Europe/Stockholm\"},"
+        + "{\"cron\":\"0 0 * * * *\",\"handler_key\":\"hourly\",\"name\":\"hourly\"}]";
+
+    [Fact]
+    public async Task ACronDeclarationIsAnnouncedByteForByteAsBeforeManualDeclarations()
+    {
+        var server = Task.Run(() => AnnounceOnceAsync(closeAfter: false));
+
+        await using var runner = NewRunner();
+        runner.Handle("nightly", Ok, new JobDeclaration
+        {
+            Cron = "0 30 5 * * *",
+            TimeZone = "Europe/Stockholm",
+            Overlap = Overlap.Skip,
+            Retries = new Retries { MaxAttempts = 3, Backoff = Backoff.Exponential, BackoffSeconds = 30, MaxBackoffSeconds = 600, OnErr = true },
+            MissedRun = MissedRun.DeferUntilRunner(2),
+            DeliveryMode = DeliveryMode.AtLeast(2),
+            DeliveryTimeoutSeconds = 45,
+            LatenessThresholdSeconds = 600,
+            MissGraceSeconds = 120,
+            Notify = new Notifications { Events = [NotifyOn.Failed, NotifyOn.Missed], ReminderIntervalSeconds = 3600 },
+        });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var raw = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Contains(CronDeclarationsBeforeManual, raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"manual\"", raw, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AManualDeclarationIsAnnouncedWithManualTrueAndNoCron()
+    {
+        var server = Task.Run(() => AnnounceOnceAsync(closeAfter: false));
+
+        await using var runner = NewRunner();
+        runner.Handle("rebuild-index", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var raw = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Contains(
+            "\"jobs\":[{\"handler_key\":\"rebuild-index\",\"manual\":true,\"name\":\"rebuild-index\"},{\"cron\":\"0 0 * * * *\",\"handler_key\":\"hourly\",\"name\":\"hourly\"}]",
+            raw,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADeclarationWithNeitherOrBothSchedulesFailsAtHandle()
+    {
+        await using var runner = NewRunner();
+
+        var neither = Assert.Throws<ArgumentException>(() => runner.Handle("neither", Ok, new JobDeclaration { TimeZone = "UTC" }));
+        Assert.Contains("Cron expression or Manual = true", neither.Message, StringComparison.Ordinal);
+        var both = Assert.Throws<ArgumentException>(() => runner.Handle("both", Ok, new JobDeclaration { Cron = "0 0 * * * *", Manual = true }));
+        Assert.Contains("Cron or Manual, not both", both.Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentException>(() => runner.Handle("empty", Ok, new JobDeclaration { Cron = "" }));
+
+        // Nothing was registered by the refused calls, so the keys are still free.
+        runner.Handle("neither", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("both", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+    }
+
     [Fact]
     public async Task ARunnerWithoutDeclarationsLeavesJobsOutOfTheAnnouncement()
     {

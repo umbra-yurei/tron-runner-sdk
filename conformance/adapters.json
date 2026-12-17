@@ -41,7 +41,8 @@
       ],
       "cwd": ".",
       "capabilities": [
-        "declarations"
+        "declarations",
+        "manual_declarations"
       ]
     },
     {

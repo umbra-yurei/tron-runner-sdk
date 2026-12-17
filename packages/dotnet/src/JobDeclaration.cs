@@ -4,11 +4,12 @@ using Wire = Cruma.Tron.Runner.Generated;
 namespace Cruma.Tron.Runner;
 
 /// <summary>
-/// A scheduled job declared beside its handler (<c>runner.Handle(key, handler, new JobDeclaration { ... })</c>). Tron
-/// creates the job on the runner's announcement, keeps it matching the declaration on every reconnect, and marks it as
-/// managed by code. Every setting left <c>null</c> takes Tron's default for a declared job: UTC, overlapping runs
-/// allowed, no retries, one runner per run, a missed run skipped, Tron's delivery timeout and lateness threshold, and
-/// the notification settings the job already has.
+/// A job declared beside its handler (<c>runner.Handle(key, handler, new JobDeclaration { ... })</c>). Tron creates the
+/// job on the runner's announcement, keeps it matching the declaration on every reconnect, and marks it as managed by
+/// code. A declaration sets exactly one schedule: a <see cref="Cron"/> expression, or <see cref="Manual"/> for a job
+/// that has no schedule and runs only when triggered. Every setting left <c>null</c> takes Tron's default for a
+/// declared job: UTC, overlapping runs allowed, no retries, one runner per run, a missed run skipped, Tron's delivery
+/// timeout and lateness threshold, and the notification settings the job already has.
 /// </summary>
 public sealed class JobDeclaration
 {
@@ -23,8 +24,18 @@ public sealed class JobDeclaration
     /// </summary>
     public string? Name { get; init; }
 
-    /// <summary>A cron expression with a seconds field, such as <c>0 30 5 * * *</c>.</summary>
-    public required string Cron { get; init; }
+    /// <summary>
+    /// A cron expression with a seconds field, such as <c>0 30 5 * * *</c>. Set this or <see cref="Manual"/>, never
+    /// both.
+    /// </summary>
+    public string? Cron { get; init; }
+
+    /// <summary>
+    /// <c>true</c> declares a manual-only job: it has no schedule and runs only when triggered (from Tron's UI or API).
+    /// Set this or <see cref="Cron"/>, never both. Needs a Tron that takes manual declarations; an older one refuses
+    /// the declaration, which is logged, and the handler is still served.
+    /// </summary>
+    public bool Manual { get; init; }
 
     /// <summary>The IANA time-zone name the cron expression is read in, such as <c>Europe/Stockholm</c> (default UTC).</summary>
     public string? TimeZone { get; init; }
@@ -59,12 +70,24 @@ public sealed class JobDeclaration
     /// <summary>The wire declaration for the handler registered under <paramref name="handlerKey"/>.</summary>
     internal Wire.JobDeclaration ToWire(string handlerKey)
     {
-        ArgumentException.ThrowIfNullOrEmpty(Cron, nameof(Cron));
+        switch (Cron, Manual)
+        {
+            case (not null, true):
+                throw new ArgumentException("a job declaration sets Cron or Manual, not both", nameof(Cron));
+            case (null, false):
+                throw new ArgumentException("a job declaration needs a Cron expression or Manual = true", nameof(Cron));
+            case ({ Length: 0 }, false):
+                throw new ArgumentException("the Cron expression must not be empty", nameof(Cron));
+        }
+
         return new Wire.JobDeclaration
         {
             Name = Name ?? handlerKey,
             HandlerKey = handlerKey,
             Cron = Cron,
+            // Omitted for a cron declaration, so its wire form (and the hash Tron keeps for it) is the one sent before
+            // manual declarations existed.
+            Manual = Manual ? true : null,
             TimeZone = TimeZone,
             OverlapPolicy = Overlap?.ToWire(),
             RetryPolicy = Retries?.ToWire(),
