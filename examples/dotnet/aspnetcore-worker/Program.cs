@@ -1,10 +1,20 @@
 using Cruma.Tron.Runner;
 using Cruma.Tron.Runner.Hosting;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // An ordinary application service; Tron jobs get it from dependency injection like any other consumer.
-builder.Services.AddSingleton<IReportService, ReportService>();
+builder.Services.AddScoped<IReportService, ReportService>();
+
+// A scoped DbContext. A job resolves it from its run's DI scope, exactly like a request handler does, so each run gets
+// its own instance. The connection string comes from configuration (ConnectionStrings:Reports).
+builder.Services.AddDbContext<ReportDbContext>(options =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("Reports") ?? "Data Source=reports.db"));
+
+// /healthz reports the runner: Healthy while connected with every declaration applied, Degraded otherwise. It is
+// never Unhealthy unless you set FailureStatus, so a Tron outage does not make the platform restart the app.
+builder.Services.AddHealthChecks().AddTronRunnerCheck();
 
 // Binds the "Tron" section (Url, WorkerKey, SecretDirectory, Jobs:<name>:Cron, ...), validates it when the host
 // starts, and runs the runner as a hosted service. Every [TronJob] class in this assembly is declared to Tron.
@@ -13,6 +23,12 @@ builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
 
 var app = builder.Build();
 
+using (var scope = app.Services.CreateScope())
+{
+    scope.ServiceProvider.GetRequiredService<ReportDbContext>().Database.EnsureCreated();
+}
+
+app.MapHealthChecks("/healthz");
 app.MapGet("/", () => "aspnetcore-worker is running");
 
 // A delegate job: parameters other than the run context and the cancellation token come from the run's DI scope.
@@ -43,11 +59,27 @@ public interface IReportService
     Task SendAsync(string report, DateTimeOffset scheduledFor, CancellationToken cancellationToken);
 }
 
-public sealed class ReportService(ILogger<ReportService> logger) : IReportService
+// Scoped, because it depends on the scoped DbContext: the job's run scope hands it the same instance the job sees.
+public sealed class ReportService(ReportDbContext db, ILogger<ReportService> logger) : IReportService
 {
-    public Task SendAsync(string report, DateTimeOffset scheduledFor, CancellationToken cancellationToken)
+    public async Task SendAsync(string report, DateTimeOffset scheduledFor, CancellationToken cancellationToken)
     {
         logger.LogInformation("sending the {Report} for {ScheduledFor}", report, scheduledFor);
-        return Task.CompletedTask;
+        db.Sent.Add(new SentReport { Report = report, ScheduledFor = scheduledFor.ToUniversalTime().ToString("O") });
+        await db.SaveChangesAsync(cancellationToken);
     }
+}
+
+public sealed class SentReport
+{
+    public int Id { get; set; }
+
+    public string Report { get; set; } = "";
+
+    public string ScheduledFor { get; set; } = "";
+}
+
+public sealed class ReportDbContext(DbContextOptions<ReportDbContext> options) : DbContext(options)
+{
+    public DbSet<SentReport> Sent => Set<SentReport>();
 }

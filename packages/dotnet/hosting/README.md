@@ -5,9 +5,11 @@ Generic Host and ASP.NET Core integration for the [Tron runner SDK](https://www.
 A complete, runnable ASP.NET Core app using everything below is in
 [`examples/dotnet/aspnetcore-worker`](https://github.com/umbra-yurei/tron-runner-sdk/tree/main/examples/dotnet/aspnetcore-worker).
 
+<!-- tron-hosting-example:start -->
 ```csharp
 builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
-    .AddJobsFromAssemblyContaining<Program>();
+    .AddJob<SendReportJob>();
+builder.Services.AddHealthChecks().AddTronRunnerCheck();
 
 [TronJob("send-report", Cron = "0 30 5 * * *", TimeZone = "Europe/Stockholm")]
 public sealed class SendReportJob(IReportService reports) : ITronJob
@@ -19,6 +21,7 @@ public sealed class SendReportJob(IReportService reports) : ITronJob
     }
 }
 ```
+<!-- tron-hosting-example:end -->
 
 Delegate jobs can be mapped on the built host (or `WebApplication`) before it starts. Parameters other than the run
 context and token are resolved from the delivery's DI scope:
@@ -54,6 +57,20 @@ day of week 1 (Sunday) to 7 (Saturday), `?` only in the day fields, no `L`, `W` 
 fails startup with an `OptionsValidationException` naming the job and the expression, for example
 `job 'send-report': Tron:Jobs:send-report:Cron '0 30 5 * *' is not a cron expression Tron accepts`. This check fails fast;
 Tron remains the authority and still validates every declaration it receives.
+
+## Running next to web traffic
+
+- **Jobs have no `HttpContext`.** A run is not a request: its scope is a fresh DI scope, so `IHttpContextAccessor.HttpContext`
+  is `null` and request-scoped state does not exist. Pass what a job needs through `TronJobContext`, configuration or a service.
+- **Scale-to-zero hosts miss runs.** The runner only receives work while the process is up. On a host that stops idle
+  instances, declare `MissedRun = MissedRun.DeferUntilRunner(limit: ...)` so Tron pushes the missed run when a runner
+  connects again, or keep one instance warm.
+- **Replicas share one job.** Run N replicas with the same worker key and declare `DeliveryMode = DeliveryMode.OneRunner`;
+  Tron sends each run to one of them, so no lock table in your database is needed.
+- **Separate environments by worker key or labels.** Use a worker key per environment (staging and production never share
+  one), or give each environment's runner distinct `Labels`.
+- **Keep `ConcurrencyCapacity` low.** Runs share the process, thread pool and database connections with request traffic.
+  The default is 1; raise it only as far as the app can spare.
 
 ## Health check
 
