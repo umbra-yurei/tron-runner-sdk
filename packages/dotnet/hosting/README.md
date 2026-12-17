@@ -44,16 +44,40 @@ builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
 to Tron. Pass a `TronJobContext` object initializer to seed a run id or scheduled time in tests.
 
 `Tron` configuration: `Url`, `WorkerKey`, `SecretDirectory`, and optionally `Enabled` (default `true`), `Labels`,
-`ConcurrencyCapacity` (default 1), `DisplayName`, `FailOnRefusedDeclaration` (default `false`, see [Health check](#health-check)) and `Jobs:<name>:Cron` / `Jobs:<name>:TimeZone` overrides. The options
+`ConcurrencyCapacity` (default 1), `DisplayName`, `FailOnRefusedDeclaration` (default `false`, see [Health check](#health-check)) and `Jobs:<name>:Cron` / `Jobs:<name>:Manual` / `Jobs:<name>:TimeZone` overrides. The options
 are validated when the host starts. The runner connects in the background, resolves each job from a fresh DI scope per
 run, reports runs an earlier process left unreported, and finishes in-flight runs on shutdown.
 
-Every job's cron (the `Jobs:<name>:Cron` override if set, otherwise the attribute's) is checked against Tron's cron
+Every scheduled job's cron (the `Jobs:<name>:Cron` override if set, otherwise the attribute's) is checked against Tron's cron
 grammar when the host starts, before the runner connects: six fields starting with seconds plus an optional year,
 day of week 1 (Sunday) to 7 (Saturday), `?` only in the day fields, no `L`, `W` or `#`. An expression Tron would refuse
 fails startup with an `OptionsValidationException` naming the job and the expression, for example
 `job 'send-report': Tron:Jobs:send-report:Cron '0 30 5 * *' is not a cron expression Tron accepts`. This check fails fast;
 Tron remains the authority and still validates every declaration it receives.
+
+## Manual jobs
+
+A manual job has no schedule and runs only when triggered, from Tron's UI or API. Manual is always explicit:
+
+```csharp
+[TronJob("rebuild-search-index", Manual = true)]
+public sealed class RebuildSearchIndexJob(ISearchIndex index) : IPlainTronJob { /* ... */ }
+
+app.MapTronJob("replay-webhooks", TronSchedule.Manual, (IWebhookReplayer replayer) => replayer.ReplayAsync());
+app.MapTronJob("send-report", TronSchedule.Cron("0 30 5 * * *"), (IReportService reports) => reports.SendAsync());
+```
+
+A job with neither a cron nor `Manual`, or with both, fails startup validation, so a forgotten cron never becomes a
+manual job. Configuration switches a job per deployment:
+
+| Setting | Effect |
+| --- | --- |
+| `Tron:Jobs:<name>:Cron` | Runs the job on this cron, even when its `[TronJob]` says `Manual = true`. |
+| `Tron:Jobs:<name>:Manual` = `true` | Makes the job manual, replacing its `[TronJob]` cron. Cannot be combined with `Cron`. |
+| `Tron:Jobs:<name>:Manual` = `false` | The job needs a cron from its `[TronJob]` or `Tron:Jobs:<name>:Cron`. |
+
+A manual declaration needs a Tron that takes them. An older Tron refuses it; the refusal is logged and reported by the
+health check, and the job's handler is still served.
 
 ## Health check
 

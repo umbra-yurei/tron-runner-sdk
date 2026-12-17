@@ -101,6 +101,114 @@ public sealed class DeclarationTests : IAsyncLifetime
         Assert.Null(hourly.RetryPolicy);
     }
 
+    // The two cron declarations below as the SDK sent them before manual declarations existed: only the fields that
+    // existed then, serialized by the generated bindings. Tron hashes what it receives, so a cron declaration must keep
+    // sending exactly these bytes; a `manual` member, even `false`, would change them.
+    private static string CronDeclarationsBeforeManual() => JsonSerializer.Serialize(
+        new List<Cruma.Tron.Runner.Generated.JobDeclaration>
+        {
+            new()
+            {
+                Cron = "0 30 5 * * *",
+                DeliveryMode = new DeliveryModeClass { Mode = Mode.AdvancedAtLeast, Count = 2 },
+                DeliveryTimeoutSeconds = 45,
+                HandlerKey = "nightly",
+                LatenessThresholdSeconds = 600,
+                MissGraceSeconds = 120,
+                MissedRun = new MissedRunClass { Policy = Policy.DeferredUntilRunner, Limit = 2 },
+                Name = "nightly",
+                Notifications = new JobDeclarationNotifications
+                {
+                    Events = [NotificationEventElement.Failed, NotificationEventElement.Missed],
+                    ReminderIntervalSeconds = 3600,
+                },
+                OverlapPolicy = OverlapPolicyEnum.Skip,
+                RetryPolicy = new RetryPolicy
+                {
+                    Backoff = RetryBackoffEnum.Exponential,
+                    BackoffSeconds = 30,
+                    MaxAttempts = 3,
+                    MaxBackoffSeconds = 600,
+                    OnAcceptTimeout = false,
+                    OnDisconnect = false,
+                    OnErr = true,
+                    OnInterrupted = false,
+                    OnNetworkError = false,
+                    OnRetryableStatus = false,
+                    OnTimeout = false,
+                    RecordResponseExcerpt = false,
+                    ResponseExcerptMaxBytes = 512,
+                },
+                TimeZone = "Europe/Stockholm",
+            },
+            new() { Cron = "0 0 * * * *", HandlerKey = "hourly", Name = "hourly" },
+        },
+        Converter.Settings);
+
+    [Fact]
+    public async Task ACronDeclarationIsAnnouncedByteForByteAsBeforeManualDeclarations()
+    {
+        var server = Task.Run(() => AnnounceOnceAsync(closeAfter: false));
+
+        await using var runner = NewRunner();
+        runner.Handle("nightly", Ok, new JobDeclaration
+        {
+            Cron = "0 30 5 * * *",
+            TimeZone = "Europe/Stockholm",
+            Overlap = Overlap.Skip,
+            Retries = new Retries { MaxAttempts = 3, Backoff = Backoff.Exponential, BackoffSeconds = 30, MaxBackoffSeconds = 600, OnErr = true },
+            MissedRun = MissedRun.DeferUntilRunner(2),
+            DeliveryMode = DeliveryMode.AtLeast(2),
+            DeliveryTimeoutSeconds = 45,
+            LatenessThresholdSeconds = 600,
+            MissGraceSeconds = 120,
+            Notify = new Notifications { Events = [NotifyOn.Failed, NotifyOn.Missed], ReminderIntervalSeconds = 3600 },
+        });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var raw = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Contains(CronDeclarationsBeforeManual(), raw, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AManualDeclarationIsAnnouncedWithManualTrueAndNoCron()
+    {
+        var server = Task.Run(() => AnnounceOnceAsync(closeAfter: false));
+
+        await using var runner = NewRunner();
+        runner.Handle("rebuild-index", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var raw = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        var jobs = AnnounceFrame.FromJson(raw).Announcement.Jobs;
+        Assert.Equal(new[] { "rebuild-index", "hourly" }, jobs.Select(job => job.Name));
+        Assert.Equal("rebuild-index", jobs[0].HandlerKey);
+        Assert.True(jobs[0].Manual);
+        Assert.Null(jobs[0].Cron);
+        Assert.Equal("0 0 * * * *", jobs[1].Cron);
+        Assert.Null(jobs[1].Manual);
+    }
+
+    [Fact]
+    public async Task ADeclarationWithNeitherOrBothSchedulesFailsAtHandle()
+    {
+        await using var runner = NewRunner();
+
+        var neither = Assert.Throws<ArgumentException>(() => runner.Handle("neither", Ok, new JobDeclaration { TimeZone = "UTC" }));
+        Assert.Contains("Cron expression or Manual = true", neither.Message, StringComparison.Ordinal);
+        var both = Assert.Throws<ArgumentException>(() => runner.Handle("both", Ok, new JobDeclaration { Cron = "0 0 * * * *", Manual = true }));
+        Assert.Contains("Cron or Manual, not both", both.Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentException>(() => runner.Handle("empty", Ok, new JobDeclaration { Cron = "" }));
+
+        // Nothing was registered by the refused calls, so the keys are still free.
+        runner.Handle("neither", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("both", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+    }
+
     [Fact]
     public async Task ARunnerWithoutDeclarationsLeavesJobsOutOfTheAnnouncement()
     {
@@ -247,6 +355,91 @@ public sealed class DeclarationTests : IAsyncLifetime
         Assert.Equal(new[] { "declared" }, AnnounceFrame.FromJson(announces[1]).Announcement.HandlerKeys);
         Assert.Contains("\"jobs\"", announces[2]);
         Assert.DoesNotContain("\"jobs\"", announces[3]);
+        Assert.Null(fault);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal((LogLevel.Warning, "declarations not supported by this server"), (entry.Level, entry.Message));
+    }
+
+    [Fact]
+    public async Task ATronWithoutManualDeclarationsTakesTheScheduledOnesAndEachManualOneIsReportedRefused()
+    {
+        var cronJob = Guid.NewGuid();
+        var server = Task.Run(async () =>
+        {
+            // Like a Tron before manual declarations: an announced declaration without `cron` does not decode.
+            var ws = await AcceptAsync();
+            await ReadAsync(ws);
+            await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
+            var withManual = await ReadAsync(ws);
+            await WriteAsync(ws, new ProtocolErrorFrame { Type = ProtocolErrorFrameType.ProtocolError, Reason = ProtocolViolationEnum.MalformedMessage });
+            var scheduledOnly = await ReadAsync(ws);
+            await WriteAsync(ws, new AnnouncedFrame
+            {
+                Type = AnnouncedFrameType.Announced,
+                Jobs = [new JobDeclarationResult { Name = "hourly", Outcome = new JobDeclarationOutcome { Status = Status.Applied, JobId = cronJob } }],
+            });
+            return (withManual, scheduledOnly);
+        });
+
+        await using var runner = NewRunner();
+        Exception? fault = null;
+        runner.Faulted += exception => fault = exception;
+        var results = new List<JobDeclarationResult>();
+        runner.JobDeclared += result => { lock (results) results.Add(result); };
+        runner.Handle("on-demand", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var (withManual, scheduledOnly) = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        var sentFirst = AnnounceFrame.FromJson(withManual).Announcement.Jobs;
+        Assert.Equal(new[] { ("on-demand", (bool?)true), ("hourly", null) }, sentFirst.Select(job => (job.Name, job.Manual)));
+        var announcement = AnnounceFrame.FromJson(scheduledOnly).Announcement;
+        Assert.Equal(new[] { "hourly", "on-demand" }, announcement.HandlerKeys);
+        Assert.Equal(new[] { "hourly" }, announcement.Jobs.Select(job => job.Name));
+        Assert.Null(fault);
+        lock (results)
+        {
+            Assert.Equal(new[] { ("on-demand", Status.Refused), ("hourly", Status.Applied) }, results.Select(r => (r.Name, r.Outcome.Status)));
+            Assert.Null(results[0].Outcome.Reason);
+        }
+
+        Assert.Contains((LogLevel.Warning, "declared job on-demand refused: manual declarations not supported by this server"), logger.Entries);
+        Assert.DoesNotContain(logger.Entries, entry => entry.Message == JobDeclaration.NotSupportedMessage);
+    }
+
+    [Fact]
+    public async Task ATronWithoutDeclarationSupportGetsNoJobsWhenManualOnesAreDeclaredToo()
+    {
+        var server = Task.Run(async () =>
+        {
+            var ws = await AcceptAsync();
+            await ReadAsync(ws);
+            await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
+            var announces = new List<string>();
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                announces.Add(await ReadAsync(ws));
+                await WriteAsync(ws, new ProtocolErrorFrame { Type = ProtocolErrorFrameType.ProtocolError, Reason = ProtocolViolationEnum.MalformedMessage });
+            }
+
+            announces.Add(await ReadAsync(ws));
+            await WriteAsync(ws, new AnnouncedFrame { Type = AnnouncedFrameType.Announced });
+            return announces;
+        });
+
+        await using var runner = NewRunner();
+        Exception? fault = null;
+        runner.Faulted += exception => fault = exception;
+        runner.Handle("on-demand", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var announces = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Equal(2, AnnounceFrame.FromJson(announces[0]).Announcement.Jobs.Count);
+        Assert.Equal(new[] { "hourly" }, AnnounceFrame.FromJson(announces[1]).Announcement.Jobs.Select(job => job.Name));
+        Assert.Null(AnnounceFrame.FromJson(announces[2]).Announcement.Jobs);
         Assert.Null(fault);
         var entry = Assert.Single(logger.Entries);
         Assert.Equal((LogLevel.Warning, "declarations not supported by this server"), (entry.Level, entry.Message));

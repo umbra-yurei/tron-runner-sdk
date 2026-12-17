@@ -54,6 +54,16 @@ override, else the attribute's) is checked against Tron's cron grammar at startu
 fails startup with an `OptionsValidationException`. `Tron:Enabled=false` turns the runner off without code changes. A
 runnable ASP.NET Core sample is in `examples/dotnet/aspnetcore-worker/`.
 
+.NET declares manual-only jobs, which have no schedule and run only when triggered: `new JobDeclaration { Manual = true }`
+instead of `Cron` (`Cron` is no longer `required`; a declaration with neither or both throws `ArgumentException` from
+`Handle`), `[TronJob("name", Manual = true)]`, and `app.MapTronJob(name, TronSchedule.Manual, delegate)` beside
+`TronSchedule.Cron(expression)`. Manual is never implied: a hosted job with neither a cron nor `Manual` fails startup
+validation. `Tron:Jobs:<name>:Cron` turns a manual job into a scheduled one per deployment and
+`Tron:Jobs:<name>:Manual=true` does the reverse. A cron declaration is sent byte for byte as before, so its job and
+declaration hash are unchanged. A manual declaration needs a Tron that takes them (v0.1.31 or later). To an older Tron
+the runner announces its cron declarations without the manual ones and reports each manual one as refused (logged,
+raised through `JobDeclared`, seen by the health check); every handler is still served.
+
 `Cruma.Tron.Runner` also gains connection state, for health checks: `RunnerClient.IsConnected` is `true` while a
 session is announced and `false` while reconnecting, and `RunnerClient.SessionLost` is raised with the session id when
 an announced session drops, before the runner reconnects. Stopping or disposing the runner raises no `SessionLost`.
