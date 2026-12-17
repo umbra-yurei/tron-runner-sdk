@@ -326,6 +326,90 @@ public sealed class DeclarationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ATronWithoutManualDeclarationsTakesTheScheduledOnesAndEachManualOneIsReportedRefused()
+    {
+        var cronJob = Guid.NewGuid();
+        var server = Task.Run(async () =>
+        {
+            // Like a Tron before manual declarations: an announced declaration without `cron` does not decode.
+            var ws = await AcceptAsync();
+            await ReadAsync(ws);
+            await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
+            var withManual = await ReadAsync(ws);
+            await WriteAsync(ws, new ProtocolErrorFrame { Type = ProtocolErrorFrameType.ProtocolError, Reason = ProtocolViolationEnum.MalformedMessage });
+            var scheduledOnly = await ReadAsync(ws);
+            await WriteAsync(ws, new AnnouncedFrame
+            {
+                Type = AnnouncedFrameType.Announced,
+                Jobs = [new JobDeclarationResult { Name = "hourly", Outcome = new JobDeclarationOutcome { Status = Status.Applied, JobId = cronJob } }],
+            });
+            return (withManual, scheduledOnly);
+        });
+
+        await using var runner = NewRunner();
+        Exception? fault = null;
+        runner.Faulted += exception => fault = exception;
+        var results = new List<JobDeclarationResult>();
+        runner.JobDeclared += result => { lock (results) results.Add(result); };
+        runner.Handle("on-demand", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var (withManual, scheduledOnly) = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Contains("\"manual\":true", withManual);
+        var announcement = AnnounceFrame.FromJson(scheduledOnly).Announcement;
+        Assert.Equal(new[] { "hourly", "on-demand" }, announcement.HandlerKeys);
+        Assert.Equal(new[] { "hourly" }, announcement.Jobs.Select(job => job.Name));
+        Assert.Null(fault);
+        lock (results)
+        {
+            Assert.Equal(new[] { ("on-demand", Status.Refused), ("hourly", Status.Applied) }, results.Select(r => (r.Name, r.Outcome.Status)));
+            Assert.Null(results[0].Outcome.Reason);
+        }
+
+        Assert.Contains((LogLevel.Warning, "declared job on-demand refused: manual declarations not supported by this server"), logger.Entries);
+        Assert.DoesNotContain(logger.Entries, entry => entry.Message == JobDeclaration.NotSupportedMessage);
+    }
+
+    [Fact]
+    public async Task ATronWithoutDeclarationSupportGetsNoJobsWhenManualOnesAreDeclaredToo()
+    {
+        var server = Task.Run(async () =>
+        {
+            var ws = await AcceptAsync();
+            await ReadAsync(ws);
+            await WriteAsync(ws, new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() });
+            var announces = new List<string>();
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                announces.Add(await ReadAsync(ws));
+                await WriteAsync(ws, new ProtocolErrorFrame { Type = ProtocolErrorFrameType.ProtocolError, Reason = ProtocolViolationEnum.MalformedMessage });
+            }
+
+            announces.Add(await ReadAsync(ws));
+            await WriteAsync(ws, new AnnouncedFrame { Type = AnnouncedFrameType.Announced });
+            return announces;
+        });
+
+        await using var runner = NewRunner();
+        Exception? fault = null;
+        runner.Faulted += exception => fault = exception;
+        runner.Handle("on-demand", Ok, new JobDeclaration { Manual = true });
+        runner.Handle("hourly", Ok, new JobDeclaration { Cron = "0 0 * * * *" });
+        await runner.ConnectAsync();
+        var announces = await server.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.Equal(2, AnnounceFrame.FromJson(announces[0]).Announcement.Jobs.Count);
+        Assert.Equal(new[] { "hourly" }, AnnounceFrame.FromJson(announces[1]).Announcement.Jobs.Select(job => job.Name));
+        Assert.DoesNotContain("\"jobs\"", announces[2]);
+        Assert.Null(fault);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal((LogLevel.Warning, "declarations not supported by this server"), (entry.Level, entry.Message));
+    }
+
+    [Fact]
     public async Task AMalformedMessageAnswerWithoutDeclarationsIsStillARejectedAnnouncement()
     {
         var server = Task.Run(async () =>

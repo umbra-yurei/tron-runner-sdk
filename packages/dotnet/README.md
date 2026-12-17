@@ -112,8 +112,10 @@ runner.Handle("rebuild-search-index", RebuildAsync, new JobDeclaration { Manual 
 ```
 
 A declaration sets exactly one of `Cron` and `Manual`; neither or both throws `ArgumentException` from `Handle`. A
-manual declaration needs a Tron that takes them; an older Tron refuses it (logged at `Warning`) and the handler is still
-served. A cron declaration is sent exactly as before, so its job is unchanged.
+manual declaration needs a Tron that takes them (v0.1.31 or later). To an older Tron the runner announces its other
+declarations without the manual ones, logs each manual one at `Warning` as `declared job <name> refused: manual
+declarations not supported by this server`, and raises it through `JobDeclared` as `Refused` with no reason; its handler
+is still served. A cron declaration is sent exactly as before, so its job is unchanged.
 
 Against a Tron that does not take declarations, the runner announces its handlers without them, logs
 `declarations not supported by this server` once at `Warning`, and serves every handler as usual.

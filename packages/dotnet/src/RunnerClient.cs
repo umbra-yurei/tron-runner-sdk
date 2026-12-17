@@ -472,7 +472,7 @@ public sealed class RunnerClient : IAsyncDisposable
         {
             case ServerFrameKindEnum.Authenticated:
                 session.Id = AuthenticatedFrame.FromJson(text).SessionId;
-                await session.SendAsync(AnnouncementFrame(withJobs: true), token).ConfigureAwait(false);
+                await session.SendAsync(AnnouncementFrame(AnnouncedJobs.All), token).ConfigureAwait(false);
                 break;
             case ServerFrameKindEnum.Announced:
                 OnDeclarationResults(session, AnnouncedFrame.FromJson(text).Jobs);
@@ -488,12 +488,13 @@ public sealed class RunnerClient : IAsyncDisposable
                 throw new ConnectFailedException(ConnectFailureEnum.AuthenticationFailed);
             case ServerFrameKindEnum.ProtocolError:
                 var reason = ProtocolErrorFrame.FromJson(text).Reason;
-                // A Tron without declaration support cannot decode an announcement carrying `jobs` and answers it as a
-                // malformed message, leaving the connection unannounced: announce again on it, without the jobs.
-                if (!session.Announced && !session.WithoutJobs && declarations.Count > 0 && reason == ProtocolViolationEnum.MalformedMessage)
+                // A Tron that cannot decode the announcement's jobs answers it as a malformed message, leaving the
+                // connection unannounced: announce again on it with less. One without manual declarations gets the
+                // scheduled declarations alone; one without declaration support, none.
+                if (!session.Announced && reason == ProtocolViolationEnum.MalformedMessage && Fallback(session.Jobs) is { } fallback)
                 {
-                    session.WithoutJobs = true;
-                    await session.SendAsync(AnnouncementFrame(withJobs: false), token).ConfigureAwait(false);
+                    session.Jobs = fallback;
+                    await session.SendAsync(AnnouncementFrame(fallback), token).ConfigureAwait(false);
                     break;
                 }
 
@@ -539,15 +540,32 @@ public sealed class RunnerClient : IAsyncDisposable
             return;
         }
 
-        if (session.WithoutJobs || results is null)
+        if (session.Jobs == AnnouncedJobs.None)
+        {
+            ReportDeclarationsUnsupported();
+            return;
+        }
+
+        if (session.Jobs == AnnouncedJobs.Scheduled)
+        {
+            // Left out of the announcement Tron took: each is answered here as Tron would answer a declaration it
+            // refuses, so callers and health checks see it.
+            foreach (var manual in declarations.Where(IsManual))
+            {
+                logger.LogWarning("declared job {Name} refused: {Reason}", manual.Name, JobDeclaration.ManualNotSupportedMessage);
+                Raise(JobDeclared, new JobDeclarationResult { Name = manual.Name, Outcome = new JobDeclarationOutcome { Status = Status.Refused } });
+            }
+        }
+
+        if (Announced(session.Jobs).Count == 0)
+        {
+            return;
+        }
+
+        if (results is null)
         {
             // A Tron that reads the announcement but does not answer its jobs did not take them either.
-            if (!declarationsUnsupportedReported)
-            {
-                declarationsUnsupportedReported = true;
-                logger.LogWarning(JobDeclaration.NotSupportedMessage);
-            }
-
+            ReportDeclarationsUnsupported();
             return;
         }
 
@@ -558,7 +576,34 @@ public sealed class RunnerClient : IAsyncDisposable
         }
     }
 
-    private string AnnouncementFrame(bool withJobs) =>
+    private void ReportDeclarationsUnsupported()
+    {
+        if (!declarationsUnsupportedReported)
+        {
+            declarationsUnsupportedReported = true;
+            logger.LogWarning(JobDeclaration.NotSupportedMessage);
+        }
+    }
+
+    private static bool IsManual(Generated.JobDeclaration declaration) => declaration.Manual == true;
+
+    /// <summary>The declarations an announcement of <paramref name="jobs"/> carries.</summary>
+    private List<Generated.JobDeclaration> Announced(AnnouncedJobs jobs) => jobs switch
+    {
+        AnnouncedJobs.All => declarations.ToList(),
+        AnnouncedJobs.Scheduled => declarations.Where(declaration => !IsManual(declaration)).ToList(),
+        _ => new List<Generated.JobDeclaration>(),
+    };
+
+    /// <summary>What to announce after Tron could not decode an announcement of <paramref name="sent"/>, or <c>null</c> when nothing smaller is left.</summary>
+    private AnnouncedJobs? Fallback(AnnouncedJobs sent) => sent switch
+    {
+        AnnouncedJobs.All when declarations.Any(IsManual) => AnnouncedJobs.Scheduled,
+        AnnouncedJobs.All or AnnouncedJobs.Scheduled when Announced(sent).Count > 0 => AnnouncedJobs.None,
+        _ => null,
+    };
+
+    private string AnnouncementFrame(AnnouncedJobs jobs) =>
         new AnnounceFrame
         {
             Type = AnnounceFrameType.Announce,
@@ -567,7 +612,7 @@ public sealed class RunnerClient : IAsyncDisposable
                 ConcurrencyCapacity = options.ConcurrencyCapacity,
                 DisplayName = options.DisplayName,
                 HandlerKeys = handlers.Keys.Order(StringComparer.Ordinal).ToList(),
-                Jobs = withJobs && declarations.Count > 0 ? declarations.ToList() : null,
+                Jobs = Announced(jobs) is { Count: > 0 } announced ? announced : null,
                 Labels = labels?.ToList(),
                 ProtocolVersion = SupportedProtocolVersion,
                 RunnerVersion = options.RunnerVersion,
@@ -846,6 +891,19 @@ public sealed class RunnerClient : IAsyncDisposable
         }
     }
 
+    /// <summary>Which declarations an announcement carries.</summary>
+    private enum AnnouncedJobs
+    {
+        /// <summary>Every declaration.</summary>
+        All,
+
+        /// <summary>The cron declarations, for a Tron that cannot read a manual one.</summary>
+        Scheduled,
+
+        /// <summary>None, for a Tron without declaration support.</summary>
+        None,
+    }
+
     private sealed class Session
     {
         private readonly SemaphoreSlim sendLock = new(1, 1);
@@ -859,8 +917,8 @@ public sealed class RunnerClient : IAsyncDisposable
 
         public bool Announced { get; set; }
 
-        // Set once the announcement was sent again without jobs to a Tron that cannot read them.
-        public bool WithoutJobs { get; set; }
+        // Lowered when Tron cannot read the announcement's jobs and it is sent again with fewer.
+        public AnnouncedJobs Jobs { get; set; } = AnnouncedJobs.All;
 
         public Task Lost => lost.Task;
 

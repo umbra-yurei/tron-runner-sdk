@@ -60,8 +60,9 @@ instead of `Cron` (`Cron` is no longer `required`; a declaration with neither or
 `TronSchedule.Cron(expression)`. Manual is never implied: a hosted job with neither a cron nor `Manual` fails startup
 validation. `Tron:Jobs:<name>:Cron` turns a manual job into a scheduled one per deployment and
 `Tron:Jobs:<name>:Manual=true` does the reverse. A cron declaration is sent byte for byte as before, so its job and
-declaration hash are unchanged. A manual declaration needs a Tron that takes them (v0.1.31 or later); an older Tron
-refuses it, which is logged, and the handler is still served.
+declaration hash are unchanged. A manual declaration needs a Tron that takes them (v0.1.31 or later). To an older Tron
+the runner announces its cron declarations without the manual ones and reports each manual one as refused (logged,
+raised through `JobDeclared`, seen by the health check); every handler is still served.
 
 `Cruma.Tron.Runner` also gains connection state, for health checks: `RunnerClient.IsConnected` is `true` while a
 session is announced and `false` while reconnecting, and `RunnerClient.SessionLost` is raised with the session id when

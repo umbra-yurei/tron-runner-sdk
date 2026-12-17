@@ -20,6 +20,12 @@ public sealed class JobDeclaration
     public const string NotSupportedMessage = "declarations not supported by this server";
 
     /// <summary>
+    /// Why a manual declaration is answered as refused by a Tron that takes declarations but not manual ones: the
+    /// runner announces its other declarations without it.
+    /// </summary>
+    public const string ManualNotSupportedMessage = "manual declarations not supported by this server";
+
+    /// <summary>
     /// The job's name, unique among this runner's declarations. <c>null</c> names the job after its handler key.
     /// </summary>
     public string? Name { get; init; }
@@ -32,8 +38,9 @@ public sealed class JobDeclaration
 
     /// <summary>
     /// <c>true</c> declares a manual-only job: it has no schedule and runs only when triggered (from Tron's UI or API).
-    /// Set this or <see cref="Cron"/>, never both. Needs a Tron that takes manual declarations; an older one refuses
-    /// the declaration, which is logged, and the handler is still served.
+    /// Set this or <see cref="Cron"/>, never both. Needs a Tron that takes manual declarations. To an older one the
+    /// runner announces its other declarations without this one, logs it as refused with
+    /// <see cref="ManualNotSupportedMessage"/> and raises it as a <c>Refused</c> result; the handler is still served.
     /// </summary>
     public bool Manual { get; init; }
 
