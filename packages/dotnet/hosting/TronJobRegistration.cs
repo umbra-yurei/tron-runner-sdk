@@ -66,8 +66,31 @@ internal sealed class TronJobRegistration
     internal TronJobOverride? OverrideFrom(TronRunnerOptions options) =>
         options.Jobs.TryGetValue(Name, out var found) ? found : null;
 
-    /// <summary>The cron expression that applies: configuration first, then the attribute.</summary>
-    internal string? EffectiveCron(TronRunnerOptions options) => NonBlank(OverrideFrom(options)?.Cron) ?? NonBlank(Attribute.Cron);
+    /// <summary>
+    /// The schedule that applies, or <see langword="null"/> when the job has none (which fails validation): a
+    /// configured <c>Cron</c> first, then a configured <c>Manual = true</c>, then the attribute's <c>Cron</c> or
+    /// <c>Manual</c>. A configured <c>Manual = false</c> leaves only the attribute's cron.
+    /// </summary>
+    internal TronSchedule? EffectiveSchedule(TronRunnerOptions options)
+    {
+        var configured = OverrideFrom(options);
+        if (NonBlank(configured?.Cron) is { } configuredCron)
+        {
+            return TronSchedule.Cron(configuredCron);
+        }
+
+        if (configured?.Manual is true)
+        {
+            return TronSchedule.Manual;
+        }
+
+        if (NonBlank(Attribute.Cron) is { } attributeCron)
+        {
+            return TronSchedule.Cron(attributeCron);
+        }
+
+        return Attribute.Manual && configured?.Manual is not false ? TronSchedule.Manual : null;
+    }
 
     /// <summary>The time zone that applies: configuration first, then the attribute.</summary>
     internal string? EffectiveTimeZone(TronRunnerOptions options) => NonBlank(OverrideFrom(options)?.TimeZone) ?? NonBlank(Attribute.TimeZone);
@@ -75,7 +98,7 @@ internal sealed class TronJobRegistration
     /// <summary>The declaration announced for this job; the options have been validated.</summary>
     internal JobDeclaration Declaration(TronRunnerOptions options) =>
         Attribute.ToDeclaration(
-            EffectiveCron(options) ?? throw new InvalidOperationException($"job '{Name}' has no cron"),
+            EffectiveSchedule(options) ?? throw new InvalidOperationException($"job '{Name}' has no schedule"),
             EffectiveTimeZone(options));
 
     /// <summary>

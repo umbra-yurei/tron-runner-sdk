@@ -150,11 +150,37 @@ public sealed class OptionsTests : IAsyncLifetime
 
     [Fact]
     public Task AJobWithoutACronFailsStartup() =>
-        AssertStartupFails(With(), jobs => jobs.AddJob<NoCronJob>(), "job 'no-cron' has no cron: set Cron on its [TronJob] or Tron:Jobs:no-cron:Cron");
+        AssertStartupFails(
+            With(),
+            jobs => jobs.AddJob<NoCronJob>(),
+            "job 'no-cron' has no schedule: set Cron or Manual = true on its [TronJob], or Tron:Jobs:no-cron:Cron or Tron:Jobs:no-cron:Manual=true");
 
     [Fact]
     public Task ABlankCronOverrideDoesNotHideAMissingCron() =>
-        AssertStartupFails(With(("Jobs:no-cron:Cron", "  ")), jobs => jobs.AddJob<NoCronJob>(), "job 'no-cron' has no cron");
+        AssertStartupFails(With(("Jobs:no-cron:Cron", "  ")), jobs => jobs.AddJob<NoCronJob>(), "job 'no-cron' has no schedule");
+
+    [Fact]
+    public Task AnAttributeWithBothCronAndManualFailsStartup() =>
+        AssertStartupFails(With(), jobs => jobs.AddJob<CronAndManualJob>(), "job 'cron-and-manual': [TronJob] sets both Cron and Manual; set one");
+
+    [Fact]
+    public Task ACronOverrideTogetherWithManualTrueFailsStartup() =>
+        AssertStartupFails(
+            With(("Jobs:echo:Cron", "0 0 6 * * *"), ("Jobs:echo:Manual", "true")),
+            jobs => jobs.AddJob<EchoJob>(),
+            "job 'echo': Tron:Jobs:echo:Cron and Tron:Jobs:echo:Manual=true are both set; set one");
+
+    [Fact]
+    public Task ManualFalseOnAManualJobWithoutACronFailsStartup() =>
+        AssertStartupFails(With(("Jobs:manual:Manual", "false")), jobs => jobs.AddJob<ManualJob>(), "job 'manual' has no schedule");
+
+    [Fact]
+    public void AManualJobPassesValidationAndManualIsBoundFromConfiguration()
+    {
+        using var host = TestHost.Build(With(("Jobs:echo:Manual", "true")), jobs => jobs.AddJob<ManualJob>().AddJob<EchoJob>());
+        // Resolving the options runs the validator, which throws OptionsValidationException on any failure.
+        Assert.True(host.Services.GetRequiredService<IOptions<TronRunnerOptions>>().Value.Jobs["echo"].Manual);
+    }
 
     [Theory]
     [MemberData(nameof(CronFixture.Invalid), MemberType = typeof(CronFixture))]
@@ -396,6 +422,25 @@ public sealed class DelegateJobTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ADelegateIsDeclaredManualOrOnACronFromATronSchedule()
+    {
+        using var host = TestHost.Build(TestHost.Config(tron.Url, directory), _ => { });
+        host.MapTronJob("on-demand", TronSchedule.Manual, (Action)(() => { }));
+        host.MapTronJob("nightly", TronSchedule.Cron("0 30 2 * * *"), (Action)(() => { }));
+        await host.StartAsync();
+        var session = await tron.NextSessionAsync();
+        await host.StopAsync();
+
+        var manual = session.Announcement.Jobs.Single(job => job.Name == "on-demand");
+        Assert.True(manual.Manual);
+        Assert.Null(manual.Cron);
+        var nightly = session.Announcement.Jobs.Single(job => job.Name == "nightly");
+        Assert.Equal("0 30 2 * * *", nightly.Cron);
+        Assert.Null(nightly.Manual);
+        Assert.Throws<ArgumentException>(() => TronSchedule.Cron(" "));
+    }
+
+    [Fact]
     public async Task ADelegateNamedLikeAClassJobFailsAtStartup()
     {
         using var host = TestHost.Build(TestHost.Config(tron.Url, directory), jobs => jobs.AddJob<EchoJob>());
@@ -515,6 +560,40 @@ public sealed class RunnerHostingTests : IAsyncLifetime
         Assert.Null(minimal.LatenessThresholdSeconds);
         Assert.Null(minimal.MissGraceSeconds);
         Assert.Null(minimal.Notifications);
+    }
+
+    [Fact]
+    public async Task AManualJobIsDeclaredWithoutACronAndConfigurationSwitchesJobsBetweenCronAndManual()
+    {
+        using (var host = TestHost.Build(TestHost.Config(tron.Url, directory), jobs => jobs.AddJob<ManualJob>().AddJob<EchoJob>()))
+        {
+            await host.StartAsync();
+            var session = await tron.NextSessionAsync();
+            await host.StopAsync();
+
+            var manual = session.Announcement.Jobs.Single(job => job.Name == "manual");
+            Assert.True(manual.Manual);
+            Assert.Null(manual.Cron);
+            var echo = session.Announcement.Jobs.Single(job => job.Name == "echo");
+            Assert.Equal("0 0 5 * * *", echo.Cron);
+            Assert.Null(echo.Manual);
+        }
+
+        using (var host = TestHost.Build(
+            TestHost.Config(tron.Url, directory, ("Jobs:manual:Cron", "0 15 6 * * *"), ("Jobs:echo:Manual", "true")),
+            jobs => jobs.AddJob<ManualJob>().AddJob<EchoJob>()))
+        {
+            await host.StartAsync();
+            var session = await tron.NextSessionAsync();
+            await host.StopAsync();
+
+            var scheduled = session.Announcement.Jobs.Single(job => job.Name == "manual");
+            Assert.Equal("0 15 6 * * *", scheduled.Cron);
+            Assert.Null(scheduled.Manual);
+            var manualEcho = session.Announcement.Jobs.Single(job => job.Name == "echo");
+            Assert.True(manualEcho.Manual);
+            Assert.Null(manualEcho.Cron);
+        }
     }
 
     [Fact]

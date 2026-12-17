@@ -60,7 +60,7 @@ accepted and raises `UnknownHandlerException` (with `DeliveryId` and `HandlerKey
 
 ## Declaring a job beside its handler
 
-Pass a `JobDeclaration` as the third argument of `Handle` to also declare the scheduled job that runs the handler. The
+Pass a `JobDeclaration` as the third argument of `Handle` to also declare the job that runs the handler. The
 runner sends the declarations in its announcement on every connection, and Tron creates the job (or brings it back in
 line with the declaration) as a job managed by code: its declared fields are locked in Tron's UI.
 
@@ -101,6 +101,21 @@ differently. Each answer is logged through the `ILogger` in `RunnerClientOptions
 the runner: its handler and every other handler and declaration keep working. A newer Tron may answer with a status or
 refusal reason this SDK does not know; it arrives as `Status.Unknown` or `JobDeclarationRefusalEnum.Unknown`, is logged
 at `Warning`, and never fails the connection.
+
+### Manual-only jobs
+
+Set `Manual = true` instead of `Cron` to declare a job that has no schedule and runs only when triggered, from Tron's UI
+or API:
+
+```csharp
+runner.Handle("rebuild-search-index", RebuildAsync, new JobDeclaration { Manual = true });
+```
+
+A declaration sets exactly one of `Cron` and `Manual`; neither or both throws `ArgumentException` from `Handle`. A
+manual declaration needs a Tron that takes them (v0.1.31 or later). To an older Tron the runner announces its other
+declarations without the manual ones, logs each manual one at `Warning` as `declared job <name> refused: manual
+declarations not supported by this server`, and raises it through `JobDeclared` as `Refused` with no reason; its handler
+is still served. A cron declaration is sent exactly as before, so its job is unchanged.
 
 Against a Tron that does not take declarations, the runner announces its handlers without them, logs
 `declarations not supported by this server` once at `Warning`, and serves every handler as usual.

@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace Cruma.Tron.Runner.Hosting.Tests;
 
 // Every class here marked with [TronJob] is a valid job class, so AddJobsFromAssemblyContaining can scan this
-// assembly. Some are deliberately invalid *configurations* (no cron, a bad zone, a shared name); validation, not
+// assembly. Some are deliberately invalid *configurations* (no schedule, both cron and manual, a bad zone, a shared name); validation, not
 // registration, refuses those.
 
 /// <summary>A scoped service: one instance per run, disposed when the run's scope ends.</summary>
@@ -115,6 +115,18 @@ public sealed class MinimalJob : IPlainTronJob
 
 [TronJob("no-cron")]
 public sealed class NoCronJob : IPlainTronJob
+{
+    public Task RunAsync(TronJobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+[TronJob("manual", Manual = true)]
+public sealed class ManualJob : IPlainTronJob
+{
+    public Task RunAsync(TronJobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+[TronJob("cron-and-manual", Cron = "0 0 5 * * *", Manual = true)]
+public sealed class CronAndManualJob : IPlainTronJob
 {
     public Task RunAsync(TronJobContext context, CancellationToken cancellationToken) => Task.CompletedTask;
 }

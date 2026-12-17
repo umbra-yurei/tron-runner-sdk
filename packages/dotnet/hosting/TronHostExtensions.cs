@@ -12,6 +12,16 @@ public static class TronHostExtensions
     public static IHost MapTronJob(this IHost host, string name, string cron, Delegate handler) =>
         host.MapTronJob(new TronJobAttribute(name) { Cron = cron }, handler);
 
+    /// <summary>
+    /// Declares a delegate job with its name and schedule: <see cref="TronSchedule.Cron(string)"/>, or
+    /// <see cref="TronSchedule.Manual"/> for a job that runs only when triggered.
+    /// </summary>
+    public static IHost MapTronJob(this IHost host, string name, TronSchedule schedule, Delegate handler)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        return host.MapTronJob(new TronJobAttribute(name) { Cron = schedule.CronExpression, Manual = schedule.IsManual }, handler);
+    }
+
     /// <summary>Declares a delegate job using the same settings available to a <see cref="TronJobAttribute"/> class.</summary>
     public static IHost MapTronJob(this IHost host, TronJobAttribute declaration, Delegate handler)
     {
