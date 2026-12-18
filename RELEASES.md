@@ -70,7 +70,7 @@ an announced session drops, before the runner reconnects. Stopping or disposing 
 Both are additive; existing callers see no change.
 
 The runner protocol stays v1 and the AsyncAPI document 0.1.0. Every adapter passes the declaration conformance cases;
-the release gate ran against Tron main at `1851ba6`, the Tron the next production release ships.
+the release gate ran against Tron v0.1.35 at `0595d8c`, the production release that takes manual declarations.
 
 ## 0.2.0
 
