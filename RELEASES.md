@@ -7,12 +7,12 @@ from. Both are emitted into each package by `npm run generate`, so the table bel
 
 | SDK | Registry name | Version | Runner protocol | AsyncAPI document | Git tag | Published |
 | --- | --- | --- | --- | --- | --- | --- |
-| Rust | `cruma-tron-runner` (crates.io) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
-| Python | `cruma-tron-runner` (PyPI) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
-| TypeScript | `@cruma-io/tron-runner` (npm) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
-| .NET | `Cruma.Tron.Runner` (NuGet) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
-| .NET hosting | `Cruma.Tron.Runner.Hosting` (NuGet) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | |
-| Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.3.0 | v1 | 0.1.0 | `packages/go/v0.3.0` | |
+| Rust | `cruma-tron-runner` (crates.io) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | 2026-12-22 |
+| Python | `cruma-tron-runner` (PyPI) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | 2026-12-22 |
+| TypeScript | `@cruma-io/tron-runner` (npm) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | 2026-12-22 |
+| .NET | `Cruma.Tron.Runner` (NuGet) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | 2026-12-22 |
+| .NET hosting | `Cruma.Tron.Runner.Hosting` (NuGet) | 0.3.0 | v1 | 0.1.0 | `v0.3.0` | 2026-12-22 |
+| Go | `github.com/umbra-yurei/tron-runner-sdk/packages/go` | 0.3.0 | v1 | 0.1.0 | `packages/go/v0.3.0` | 2026-12-22 |
 | Rust | `cruma-tron-runner` (crates.io) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
 | Python | `cruma-tron-runner` (PyPI) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
 | TypeScript | `@cruma-io/tron-runner` (npm) | 0.2.0 | v1 | 0.1.0 | `v0.2.0` | 2026-12-01 |
