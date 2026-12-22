@@ -19,7 +19,7 @@ export interface TronPin {
 }
 
 export const TRON_PIN: TronPin = {
-  describes: "Tron v0.1.35, the release production runs and the first release that takes manual declarations",
+  describes: "Tron v0.1.35, a release that takes manual declarations (v0.1.31 or later)",
   tron: { directoryVariable: "TRON_DIR", directory: "../tron", commit: "0595d8c1899098389f4c39fae4027a5d0443a528" },
   umbraAuth: { directoryVariable: "UMBRA_AUTH_DIR", directory: "../umbra-auth", commit: "0a0f04f543978c9aceba878e3a5c3e0745121bb0" },
   crumaWebApi: { directoryVariable: "CRUMA_WEB_API_DIR", directory: "../cruma-web-api", commit: "f283f6d0de7f079010ba613d7f21f6cd4548773b" },
