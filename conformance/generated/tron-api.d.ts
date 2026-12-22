@@ -112,6 +112,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * List jobs for the acting user context or the verified Cruma key owner.
+         * @description Use a Zitadel JWT or a Cruma API key. A nonempty x-api-key takes precedence over Authorization. Otherwise, Bearer cruma_… identifies a key. Keys require effective tron:read and Tron enabled for the checked owner. Only that user's personal jobs or that organization's jobs are returned, regardless of x-cruma-org. Worker credentials are for the runner protocol only.
+         */
         get: operations["listJobs"];
         put?: never;
         post: operations["createJob"];
@@ -775,6 +779,8 @@ export interface components {
          * @enum {string}
          */
         AuthMode: "dev" | "oidc";
+        /** @description Why a run state, sent in `checkpoint` or a final `report`, was not recorded. */
+        CheckpointRefusal: "unknown_delivery" | "wrong_secret" | "superseded" | "not_single_runner" | "too_large";
         /**
          * @description What a connected runner announced about itself. Every field is the
          *     runner's own claim and optional; a runner that never announced has none.
@@ -1487,6 +1493,18 @@ export interface components {
             scheduled_for: string;
             /** Format: date-time */
             started_at?: string | null;
+            /**
+             * @description The run's opaque state, as last recorded by the runner that holds it;
+             *     one value shared by every attempt of the run. Tron stores it verbatim
+             *     and never interprets it. Absent until a runner records one; never on
+             *     public job pages.
+             */
+            state?: string | null;
+            /**
+             * Format: date-time
+             * @description When `state` was last recorded. Present exactly when `state` is.
+             */
+            state_updated_at?: string | null;
             status: components["schemas"]["RunStatus"];
             status_derivation?: null | components["schemas"]["RunStatusDerivation"];
             status_reason?: null | components["schemas"]["RunStatusReason"];
@@ -2388,8 +2406,31 @@ export interface components {
             outcome: components["schemas"]["RunOutcome"];
             /** @description The secret from the `accepted` frame for this delivery. */
             secret: string;
+            /**
+             * @description Optional final run state, recorded under the same rules as
+             *     `checkpoint` before the result. A state Tron refuses never loses
+             *     the result: the report is still recorded and `report_recorded`
+             *     names why the state was not. Omitted leaves the run's state as it
+             *     is.
+             */
+            state?: string | null;
             /** @enum {string} */
             type: "report";
+        } | {
+            /**
+             * Format: uuid
+             * @description The `delivery_id` from the `work` frame.
+             */
+            delivery_id: string;
+            /** @description The secret from the `accepted` frame for this delivery. */
+            secret: string;
+            /**
+             * @description The run's new state, within Tron's run-state size limit in bytes.
+             *     A longer state is refused whole, never truncated.
+             */
+            state: string;
+            /** @enum {string} */
+            type: "checkpoint";
         };
         /**
          * @description A version of the runner protocol defined by Tron.
@@ -2448,6 +2489,11 @@ export interface components {
              */
             accept_deadline: string;
             /**
+             * @description Which attempt of the run this delivery is: 1 for the first push,
+             *     2 for its first retry, and so on. Omitted means 1.
+             */
+            attempt?: components["schemas"]["DeliveryAttempt"];
+            /**
              * Format: uuid
              * @description Names this delivery; echo it in `accept` and `report`.
              */
@@ -2476,6 +2522,12 @@ export interface components {
              * @description When the run was due.
              */
             scheduled_for: string;
+            /**
+             * @description The run's state as last recorded by `checkpoint` or a final
+             *     `report`, shared by every attempt of the run. Omitted when the
+             *     run has no recorded state.
+             */
+            state?: string | null;
             /** @enum {string} */
             type: "work";
         } | {
@@ -2510,6 +2562,7 @@ export interface components {
              *     still recorded.
              */
             late: boolean;
+            state_refused?: null | components["schemas"]["CheckpointRefusal"];
             /** @enum {string} */
             type: "report_recorded";
         } | {
@@ -2522,6 +2575,24 @@ export interface components {
             reason: components["schemas"]["ReportRejection"];
             /** @enum {string} */
             type: "report_rejected";
+        } | {
+            /**
+             * Format: uuid
+             * @description The checkpointing delivery.
+             */
+            delivery_id: string;
+            /** @enum {string} */
+            type: "checkpoint_recorded";
+        } | {
+            /**
+             * Format: uuid
+             * @description The delivery named in the checkpoint.
+             */
+            delivery_id: string;
+            /** @description Why it was refused. */
+            reason: components["schemas"]["CheckpointRefusal"];
+            /** @enum {string} */
+            type: "checkpoint_refused";
         } | {
             /** @description What was wrong. */
             reason: components["schemas"]["ProtocolViolation"];
@@ -3054,7 +3125,7 @@ export interface operations {
                 include_deleted?: boolean;
             };
             header?: {
-                /** @description The organization the caller is acting in. Omit it entirely for personal context. The caller must be an active member of the named organization: a non-member (or a service principal) is refused with 403, and a membership check that cannot be completed with 503. */
+                /** @description Optional acting organization for a user JWT. Ignored for Cruma API keys. */
                 "x-cruma-org"?: components["schemas"]["OrgId"];
             };
             path?: never;
@@ -3088,7 +3159,7 @@ export interface operations {
             };
             /**
              * @description The caller is not an active member of the organization named by
-             *     X-Cruma-Org, or is a service principal, which gets no organization access
+             *     X-Cruma-Org, or is a service principal, which gets no organization access. For a key, the response has no body. The key lacks effective read access or Tron is disabled for its owner.
              */
             403: {
                 headers: {
@@ -3109,7 +3180,7 @@ export interface operations {
             };
             /**
              * @description Membership of the named organization could not be determined, so the
-             *     request was refused
+             *     request was refused. For a key, the response has no body. Key verification or the owner feature check is unavailable.
              */
             503: {
                 headers: {

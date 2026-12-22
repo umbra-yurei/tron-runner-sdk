@@ -155,12 +155,14 @@ async fn deliver(server: &mut Server, handler_key: &str) -> ReportFrame {
         server,
         &WorkFrame {
             accept_deadline: "2026-01-02T03:04:35Z".into(),
+            attempt: Some(1),
             delivery_id: DELIVERY.into(),
             handler_key: handler_key.into(),
             job_id: JOB_ID.into(),
             job_name: "job".into(),
             run_id: "run".into(),
             scheduled_for: "2026-01-02T03:04:05Z".into(),
+            state: None,
             work_frame_type: WorkFrameType::Work,
         },
     )
@@ -181,6 +183,7 @@ async fn deliver(server: &mut Server, handler_key: &str) -> ReportFrame {
         &ReportRecordedFrame {
             delivery_id: DELIVERY.into(),
             late: false,
+            state_refused: None,
             report_recorded_frame_type: ReportRecordedEventType::ReportRecorded,
         },
     )

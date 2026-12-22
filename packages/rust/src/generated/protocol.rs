@@ -3,6 +3,7 @@
 // change the sources and run `npm run generate`; CI rejects stale output.
 use serde::{Serialize, Deserialize};
 
+pub type DeliveryAttempt = i64;
 pub type RunnerHandlerKey = String;
 pub type RunnerLabelSet = Vec<String>;
 
@@ -108,6 +109,8 @@ pub struct AdapterCommandTag {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AdapterCommandKind {
+    Checkpoint,
+
     #[serde(rename = "list_pending")]
     ListPending,
 
@@ -148,6 +151,12 @@ pub struct AdapterEventTag {
 pub enum AdapterEventKind {
     #[serde(rename = "accept_refused")]
     AcceptRefused,
+
+    #[serde(rename = "checkpoint_recorded")]
+    CheckpointRecorded,
+
+    #[serde(rename = "checkpoint_refused")]
+    CheckpointRefused,
 
     #[serde(rename = "connect_failed")]
     ConnectFailed,
@@ -211,7 +220,9 @@ pub struct AdapterRegistration {
 /// run only for adapters that declare it and are reported as skipped by capability for the
 /// rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
 /// announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
-/// SDK can announce a declaration with `manual: true` and no cron expression.
+/// SDK can announce a declaration with `manual: true` and no cron expression. `run_state`:
+/// the SDK gives a handler the run's attempt number and last recorded state, and lets it
+/// checkpoint a new state while the delivery runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AdapterCapability {
@@ -219,6 +230,9 @@ pub enum AdapterCapability {
 
     #[serde(rename = "manual_declarations")]
     ManualDeclarations,
+
+    #[serde(rename = "run_state")]
+    RunState,
 }
 
 /// Optional, at most once per connection, after `authenticated`: declares
@@ -718,6 +732,136 @@ pub enum AuthenticationFailedFrameType {
     AuthenticationFailed,
 }
 
+/// Record `state` as the run state of a delivery this or an earlier process accepted,
+/// through the SDK's checkpoint call and the secret its store holds for the delivery.
+/// Answered by `checkpoint_recorded`, `checkpoint_refused` or `error`. Only sent to adapters
+/// registered with the `run_state` capability.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointCommand {
+    pub delivery_id: String,
+
+    pub state: String,
+
+    #[serde(rename = "type")]
+    pub checkpoint_command_type: CheckpointCommandType,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointCommandType {
+    Checkpoint,
+}
+
+/// Records the run's state while an accepted delivery runs, so a retry of
+/// the run (on this or another runner) resumes from it. The state is
+/// opaque to Tron: stored byte for byte, never parsed, shown read-only to
+/// the job's owner; never put secrets in it. Each checkpoint replaces the
+/// previous state. Only a `one_runner` job's currently accepted delivery
+/// may checkpoint. Tron answers `checkpoint_recorded` once the state is
+/// stored, or `checkpoint_refused`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointFrame {
+    /// The `delivery_id` from the `work` frame.
+    pub delivery_id: String,
+
+    /// The secret from the `accepted` frame for this delivery.
+    pub secret: String,
+
+    /// The run's new state, within Tron's run-state size limit in bytes.
+    /// A longer state is refused whole, never truncated.
+    pub state: String,
+
+    #[serde(rename = "type")]
+    pub checkpoint_frame_type: CheckpointCommandType,
+}
+
+/// The SDK's checkpoint call succeeded: Tron stored the state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointRecordedEvent {
+    pub delivery_id: String,
+
+    #[serde(rename = "type")]
+    pub checkpoint_recorded_event_type: CheckpointRecordedEventType,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointRecordedEventType {
+    #[serde(rename = "checkpoint_recorded")]
+    CheckpointRecorded,
+}
+
+/// Answers a `checkpoint` whose state Tron has stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointRecordedFrame {
+    /// The checkpointing delivery.
+    pub delivery_id: String,
+
+    #[serde(rename = "type")]
+    pub checkpoint_recorded_frame_type: CheckpointRecordedEventType,
+}
+
+/// The SDK's checkpoint call failed with a typed checkpoint-refused error.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointRefusedEvent {
+    pub delivery_id: String,
+
+    pub reason: CheckpointRefusal,
+
+    #[serde(rename = "type")]
+    pub checkpoint_refused_event_type: CheckpointRefusedEventType,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointRefusedEventType {
+    #[serde(rename = "checkpoint_refused")]
+    CheckpointRefused,
+}
+
+/// Why a run state, sent in `checkpoint` or a final `report`, was not recorded.
+/// unknown_delivery: No delivery with this id belongs to the sending worker API key, or that
+/// key is revoked.
+/// wrong_secret: The secret does not match the one issued in `accepted`, or the delivery was
+/// never accepted, so no secret was issued.
+/// superseded: This delivery is no longer the run's accepted delivery: it already reported
+/// or failed, the run was retried onto another delivery, or the run has finished. Stop the
+/// work; the run's state stays as the current delivery left it.
+/// not_single_runner: The job does not deliver to exactly one runner (`every_connected` or
+/// an advanced mode), so no single delivery owns the run's state.
+/// too_large: The state is longer than Tron's run-state size limit in bytes. It is refused
+/// whole, never truncated.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointRefusal {
+    #[serde(rename = "not_single_runner")]
+    NotSingleRunner,
+
+    Superseded,
+
+    #[serde(rename = "too_large")]
+    TooLarge,
+
+    #[serde(rename = "unknown_delivery")]
+    UnknownDelivery,
+
+    #[serde(rename = "wrong_secret")]
+    WrongSecret,
+}
+
+/// Answers a `checkpoint` Tron did not store. The run keeps its previous
+/// state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckpointRefusedFrame {
+    /// The delivery named in the checkpoint.
+    pub delivery_id: String,
+
+    pub reason: CheckpointRefusal,
+
+    #[serde(rename = "type")]
+    pub checkpoint_refused_frame_type: CheckpointRefusedEventType,
+}
+
 /// The SDK's connect call failed with a typed error.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectFailedEvent {
@@ -784,6 +928,11 @@ pub enum DeliveryAcceptedEventType {
 /// A registered handler was called for a delivery.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandlerInvokedEvent {
+    /// Which attempt of the run the SDK says this delivery is, 1 when Tron named none. Always
+    /// written by an adapter that declares the `run_state` capability, omitted by the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<i64>,
+
     pub delivery_id: String,
 
     pub handler_key: String,
@@ -793,6 +942,11 @@ pub struct HandlerInvokedEvent {
     pub job_name: String,
 
     pub run_id: String,
+
+    /// The run state the SDK gives the handler, exactly as last recorded. Omitted when the run
+    /// has none, and by adapters that do not declare the `run_state` capability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 
     #[serde(rename = "type")]
     pub handler_invoked_event_type: HandlerInvokedEventType,
@@ -939,6 +1093,14 @@ pub struct ReportFrame {
     /// The secret from the `accepted` frame for this delivery.
     pub secret: String,
 
+    /// Optional final run state, recorded under the same rules as
+    /// `checkpoint` before the result. A state Tron refuses never loses
+    /// the result: the report is still recorded and `report_recorded`
+    /// names why the state was not. Omitted leaves the run's state as it
+    /// is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+
     #[serde(rename = "type")]
     pub report_frame_type: ReportFrameType,
 }
@@ -1008,6 +1170,10 @@ pub struct ReportRecordedFrame {
     /// threshold after the run's `scheduled_for`. A late report is
     /// still recorded.
     pub late: bool,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub state_refused: Option<CheckpointRefusal>,
 
     #[serde(rename = "type")]
     pub report_recorded_frame_type: ReportRecordedEventType,
@@ -1079,6 +1245,8 @@ pub enum RunnerFrameKind {
 
     Authenticate,
 
+    Checkpoint,
+
     Report,
 }
 
@@ -1104,6 +1272,12 @@ pub enum ServerFrameKind {
 
     #[serde(rename = "authentication_failed")]
     AuthenticationFailed,
+
+    #[serde(rename = "checkpoint_recorded")]
+    CheckpointRecorded,
+
+    #[serde(rename = "checkpoint_refused")]
+    CheckpointRefused,
 
     #[serde(rename = "protocol_error")]
     ProtocolError,
@@ -1266,6 +1440,10 @@ pub struct WorkFrame {
     /// job's delivery timeout.
     pub accept_deadline: String,
 
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub attempt: Option<i64>,
+
     /// Names this delivery; echo it in `accept` and `report`.
     pub delivery_id: String,
 
@@ -1282,6 +1460,12 @@ pub struct WorkFrame {
 
     /// When the run was due.
     pub scheduled_for: String,
+
+    /// The run's state as last recorded by `checkpoint` or a final
+    /// `report`, shared by every attempt of the run. Omitted when the
+    /// run has no recorded state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 
     #[serde(rename = "type")]
     pub work_frame_type: WorkFrameType,

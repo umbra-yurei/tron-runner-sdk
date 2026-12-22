@@ -113,6 +113,8 @@ const serverDecoders = {
   accept_refused: Convert.toAcceptRefusedFrame,
   report_recorded: Convert.toReportRecordedFrame,
   report_rejected: Convert.toReportRejectedFrame,
+  checkpoint_recorded: Convert.toCheckpointRecordedFrame,
+  checkpoint_refused: Convert.toCheckpointRefusedFrame,
   protocol_error: Convert.toProtocolErrorFrame,
 } satisfies Record<ServerFrameKind, (json: string) => unknown>;
 
@@ -442,6 +444,10 @@ export class Runner {
       case "report_rejected":
         this.finishEntry(frame.delivery_id, (entry) => entry.onFailure(new ReportRejectedError(entry.deliveryId, frame.reason)));
         break;
+      case "checkpoint_recorded":
+      case "checkpoint_refused":
+        // This SDK sends no `checkpoint`, so nothing awaits an answer to one.
+        throw new InvalidFrameError(new Error(`${frame.type} for a checkpoint never sent: ${frame.delivery_id}`));
     }
   }
 

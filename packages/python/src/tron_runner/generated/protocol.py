@@ -191,6 +191,7 @@ class AdapterCommandKind(Enum):
     """The `type` tag of every command the harness sends to an adapter, one JSON object per line
     on the adapter's standard input.
     """
+    CHECKPOINT = "checkpoint"
     LIST_PENDING = "list_pending"
     REPORT_PENDING = "report_pending"
     START = "start"
@@ -245,6 +246,8 @@ class AdapterEventKind(Enum):
     output.
     """
     ACCEPT_REFUSED = "accept_refused"
+    CHECKPOINT_RECORDED = "checkpoint_recorded"
+    CHECKPOINT_REFUSED = "checkpoint_refused"
     CONNECTED = "connected"
     CONNECT_FAILED = "connect_failed"
     DELIVERY_ACCEPTED = "delivery_accepted"
@@ -281,10 +284,13 @@ class AdapterCapability(Enum):
     run only for adapters that declare it and are reported as skipped by capability for the
     rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
     announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
-    SDK can announce a declaration with `manual: true` and no cron expression.
+    SDK can announce a declaration with `manual: true` and no cron expression. `run_state`:
+    the SDK gives a handler the run's attempt number and last recorded state, and lets it
+    checkpoint a new state while the delivery runs.
     """
     DECLARATIONS = "declarations"
     MANUAL_DECLARATIONS = "manual_declarations"
+    RUN_STATE = "run_state"
 
 
 @dataclass
@@ -1032,6 +1038,201 @@ class AuthenticationFailedFrame:
         return result
 
 
+class CheckpointCommandType(Enum):
+    CHECKPOINT = "checkpoint"
+
+
+@dataclass
+class CheckpointCommand:
+    """Record `state` as the run state of a delivery this or an earlier process accepted,
+    through the SDK's checkpoint call and the secret its store holds for the delivery.
+    Answered by `checkpoint_recorded`, `checkpoint_refused` or `error`. Only sent to adapters
+    registered with the `run_state` capability.
+    """
+    delivery_id: UUID
+    state: str
+    type: CheckpointCommandType
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'CheckpointCommand':
+        assert isinstance(obj, dict)
+        delivery_id = UUID(obj.get("delivery_id"))
+        state = from_str(obj.get("state"))
+        type = CheckpointCommandType(obj.get("type"))
+        return CheckpointCommand(delivery_id, state, type)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["delivery_id"] = str(self.delivery_id)
+        result["state"] = from_str(self.state)
+        result["type"] = to_enum(CheckpointCommandType, self.type)
+        return result
+
+
+@dataclass
+class CheckpointFrame:
+    """Records the run's state while an accepted delivery runs, so a retry of
+    the run (on this or another runner) resumes from it. The state is
+    opaque to Tron: stored byte for byte, never parsed, shown read-only to
+    the job's owner; never put secrets in it. Each checkpoint replaces the
+    previous state. Only a `one_runner` job's currently accepted delivery
+    may checkpoint. Tron answers `checkpoint_recorded` once the state is
+    stored, or `checkpoint_refused`.
+    """
+    delivery_id: UUID
+    """The `delivery_id` from the `work` frame."""
+
+    secret: str
+    """The secret from the `accepted` frame for this delivery."""
+
+    state: str
+    """The run's new state, within Tron's run-state size limit in bytes.
+    A longer state is refused whole, never truncated.
+    """
+    type: CheckpointCommandType
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'CheckpointFrame':
+        assert isinstance(obj, dict)
+        delivery_id = UUID(obj.get("delivery_id"))
+        secret = from_str(obj.get("secret"))
+        state = from_str(obj.get("state"))
+        type = CheckpointCommandType(obj.get("type"))
+        return CheckpointFrame(delivery_id, secret, state, type)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["delivery_id"] = str(self.delivery_id)
+        result["secret"] = from_str(self.secret)
+        result["state"] = from_str(self.state)
+        result["type"] = to_enum(CheckpointCommandType, self.type)
+        return result
+
+
+class CheckpointRecordedEventType(Enum):
+    CHECKPOINT_RECORDED = "checkpoint_recorded"
+
+
+@dataclass
+class CheckpointRecordedEvent:
+    """The SDK's checkpoint call succeeded: Tron stored the state."""
+
+    delivery_id: UUID
+    type: CheckpointRecordedEventType
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'CheckpointRecordedEvent':
+        assert isinstance(obj, dict)
+        delivery_id = UUID(obj.get("delivery_id"))
+        type = CheckpointRecordedEventType(obj.get("type"))
+        return CheckpointRecordedEvent(delivery_id, type)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["delivery_id"] = str(self.delivery_id)
+        result["type"] = to_enum(CheckpointRecordedEventType, self.type)
+        return result
+
+
+@dataclass
+class CheckpointRecordedFrame:
+    """Answers a `checkpoint` whose state Tron has stored."""
+
+    delivery_id: UUID
+    """The checkpointing delivery."""
+
+    type: CheckpointRecordedEventType
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'CheckpointRecordedFrame':
+        assert isinstance(obj, dict)
+        delivery_id = UUID(obj.get("delivery_id"))
+        type = CheckpointRecordedEventType(obj.get("type"))
+        return CheckpointRecordedFrame(delivery_id, type)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["delivery_id"] = str(self.delivery_id)
+        result["type"] = to_enum(CheckpointRecordedEventType, self.type)
+        return result
+
+
+class CheckpointRefusal(Enum):
+    """Why a run state, sent in `checkpoint` or a final `report`, was not recorded.
+    unknown_delivery: No delivery with this id belongs to the sending worker API key, or that
+    key is revoked.
+    wrong_secret: The secret does not match the one issued in `accepted`, or the delivery was
+    never accepted, so no secret was issued.
+    superseded: This delivery is no longer the run's accepted delivery: it already reported
+    or failed, the run was retried onto another delivery, or the run has finished. Stop the
+    work; the run's state stays as the current delivery left it.
+    not_single_runner: The job does not deliver to exactly one runner (`every_connected` or
+    an advanced mode), so no single delivery owns the run's state.
+    too_large: The state is longer than Tron's run-state size limit in bytes. It is refused
+    whole, never truncated.
+    """
+    NOT_SINGLE_RUNNER = "not_single_runner"
+    SUPERSEDED = "superseded"
+    TOO_LARGE = "too_large"
+    UNKNOWN_DELIVERY = "unknown_delivery"
+    WRONG_SECRET = "wrong_secret"
+
+
+class CheckpointRefusedEventType(Enum):
+    CHECKPOINT_REFUSED = "checkpoint_refused"
+
+
+@dataclass
+class CheckpointRefusedEvent:
+    """The SDK's checkpoint call failed with a typed checkpoint-refused error."""
+
+    delivery_id: UUID
+    reason: CheckpointRefusal
+    type: CheckpointRefusedEventType
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'CheckpointRefusedEvent':
+        assert isinstance(obj, dict)
+        delivery_id = UUID(obj.get("delivery_id"))
+        reason = CheckpointRefusal(obj.get("reason"))
+        type = CheckpointRefusedEventType(obj.get("type"))
+        return CheckpointRefusedEvent(delivery_id, reason, type)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["delivery_id"] = str(self.delivery_id)
+        result["reason"] = to_enum(CheckpointRefusal, self.reason)
+        result["type"] = to_enum(CheckpointRefusedEventType, self.type)
+        return result
+
+
+@dataclass
+class CheckpointRefusedFrame:
+    """Answers a `checkpoint` Tron did not store. The run keeps its previous
+    state.
+    """
+    delivery_id: UUID
+    """The delivery named in the checkpoint."""
+
+    reason: CheckpointRefusal
+    type: CheckpointRefusedEventType
+
+    @staticmethod
+    def from_dict(obj: Any) -> 'CheckpointRefusedFrame':
+        assert isinstance(obj, dict)
+        delivery_id = UUID(obj.get("delivery_id"))
+        reason = CheckpointRefusal(obj.get("reason"))
+        type = CheckpointRefusedEventType(obj.get("type"))
+        return CheckpointRefusedFrame(delivery_id, reason, type)
+
+    def to_dict(self) -> dict:
+        result: dict = {}
+        result["delivery_id"] = str(self.delivery_id)
+        result["reason"] = to_enum(CheckpointRefusal, self.reason)
+        result["type"] = to_enum(CheckpointRefusedEventType, self.type)
+        return result
+
+
 class ConnectFailure(Enum):
     """Why `start` could not connect: `authentication_failed` (Tron answered
     `authentication_failed`), `announcement_rejected` (Tron answered `protocol_error` for the
@@ -1132,6 +1333,14 @@ class HandlerInvokedEvent:
     job_name: str
     run_id: UUID
     type: HandlerInvokedEventType
+    attempt: Optional[int] = None
+    """Which attempt of the run the SDK says this delivery is, 1 when Tron named none. Always
+    written by an adapter that declares the `run_state` capability, omitted by the rest.
+    """
+    state: Optional[str] = None
+    """The run state the SDK gives the handler, exactly as last recorded. Omitted when the run
+    has none, and by adapters that do not declare the `run_state` capability.
+    """
 
     @staticmethod
     def from_dict(obj: Any) -> 'HandlerInvokedEvent':
@@ -1142,7 +1351,9 @@ class HandlerInvokedEvent:
         job_name = from_str(obj.get("job_name"))
         run_id = UUID(obj.get("run_id"))
         type = HandlerInvokedEventType(obj.get("type"))
-        return HandlerInvokedEvent(delivery_id, handler_key, job_id, job_name, run_id, type)
+        attempt = from_union([from_int, from_none], obj.get("attempt"))
+        state = from_union([from_str, from_none], obj.get("state"))
+        return HandlerInvokedEvent(delivery_id, handler_key, job_id, job_name, run_id, type, attempt, state)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -1152,6 +1363,10 @@ class HandlerInvokedEvent:
         result["job_name"] = from_str(self.job_name)
         result["run_id"] = str(self.run_id)
         result["type"] = to_enum(HandlerInvokedEventType, self.type)
+        if self.attempt is not None:
+            result["attempt"] = from_union([from_int, from_none], self.attempt)
+        if self.state is not None:
+            result["state"] = from_union([from_str, from_none], self.state)
         return result
 
 
@@ -1370,6 +1585,13 @@ class ReportFrame:
     """The secret from the `accepted` frame for this delivery."""
 
     type: ReportFrameType
+    state: Optional[str] = None
+    """Optional final run state, recorded under the same rules as
+    `checkpoint` before the result. A state Tron refuses never loses
+    the result: the report is still recorded and `report_recorded`
+    names why the state was not. Omitted leaves the run's state as it
+    is.
+    """
 
     @staticmethod
     def from_dict(obj: Any) -> 'ReportFrame':
@@ -1378,7 +1600,8 @@ class ReportFrame:
         outcome = RunOutcome.from_dict(obj.get("outcome"))
         secret = from_str(obj.get("secret"))
         type = ReportFrameType(obj.get("type"))
-        return ReportFrame(delivery_id, outcome, secret, type)
+        state = from_union([from_none, from_str], obj.get("state"))
+        return ReportFrame(delivery_id, outcome, secret, type, state)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -1386,6 +1609,8 @@ class ReportFrame:
         result["outcome"] = to_class(RunOutcome, self.outcome)
         result["secret"] = from_str(self.secret)
         result["type"] = to_enum(ReportFrameType, self.type)
+        if self.state is not None:
+            result["state"] = from_union([from_none, from_str], self.state)
         return result
 
 
@@ -1459,6 +1684,7 @@ class ReportRecordedFrame:
     still recorded.
     """
     type: ReportRecordedEventType
+    state_refused: Optional[CheckpointRefusal] = None
 
     @staticmethod
     def from_dict(obj: Any) -> 'ReportRecordedFrame':
@@ -1466,13 +1692,16 @@ class ReportRecordedFrame:
         delivery_id = UUID(obj.get("delivery_id"))
         late = from_bool(obj.get("late"))
         type = ReportRecordedEventType(obj.get("type"))
-        return ReportRecordedFrame(delivery_id, late, type)
+        state_refused = from_union([from_none, CheckpointRefusal], obj.get("state_refused"))
+        return ReportRecordedFrame(delivery_id, late, type, state_refused)
 
     def to_dict(self) -> dict:
         result: dict = {}
         result["delivery_id"] = str(self.delivery_id)
         result["late"] = from_bool(self.late)
         result["type"] = to_enum(ReportRecordedEventType, self.type)
+        if self.state_refused is not None:
+            result["state_refused"] = from_union([from_none, lambda x: to_enum(CheckpointRefusal, x)], self.state_refused)
         return result
 
 
@@ -1549,6 +1778,7 @@ class RunnerFrameKind(Enum):
     ACCEPT = "accept"
     ANNOUNCE = "announce"
     AUTHENTICATE = "authenticate"
+    CHECKPOINT = "checkpoint"
     REPORT = "report"
 
 
@@ -1578,6 +1808,8 @@ class ServerFrameKind(Enum):
     ANNOUNCED = "announced"
     AUTHENTICATED = "authenticated"
     AUTHENTICATION_FAILED = "authentication_failed"
+    CHECKPOINT_RECORDED = "checkpoint_recorded"
+    CHECKPOINT_REFUSED = "checkpoint_refused"
     PROTOCOL_ERROR = "protocol_error"
     REPORT_RECORDED = "report_recorded"
     REPORT_REJECTED = "report_rejected"
@@ -1841,6 +2073,12 @@ class WorkFrame:
     """When the run was due."""
 
     type: WorkFrameType
+    attempt: Optional[int] = None
+    state: Optional[str] = None
+    """The run's state as last recorded by `checkpoint` or a final
+    `report`, shared by every attempt of the run. Omitted when the
+    run has no recorded state.
+    """
 
     @staticmethod
     def from_dict(obj: Any) -> 'WorkFrame':
@@ -1853,7 +2091,9 @@ class WorkFrame:
         run_id = UUID(obj.get("run_id"))
         scheduled_for = from_str(obj.get("scheduled_for"))
         type = WorkFrameType(obj.get("type"))
-        return WorkFrame(accept_deadline, delivery_id, handler_key, job_id, job_name, run_id, scheduled_for, type)
+        attempt = from_union([from_int, from_none], obj.get("attempt"))
+        state = from_union([from_none, from_str], obj.get("state"))
+        return WorkFrame(accept_deadline, delivery_id, handler_key, job_id, job_name, run_id, scheduled_for, type, attempt, state)
 
     def to_dict(self) -> dict:
         result: dict = {}
@@ -1865,6 +2105,10 @@ class WorkFrame:
         result["run_id"] = str(self.run_id)
         result["scheduled_for"] = from_str(self.scheduled_for)
         result["type"] = to_enum(WorkFrameType, self.type)
+        if self.attempt is not None:
+            result["attempt"] = from_union([from_int, from_none], self.attempt)
+        if self.state is not None:
+            result["state"] = from_union([from_none, from_str], self.state)
         return result
 
 
@@ -2012,6 +2256,62 @@ def authentication_failed_frame_to_dict(x: AuthenticationFailedFrame) -> Any:
     return to_class(AuthenticationFailedFrame, x)
 
 
+def checkpoint_command_from_dict(s: Any) -> CheckpointCommand:
+    return CheckpointCommand.from_dict(s)
+
+
+def checkpoint_command_to_dict(x: CheckpointCommand) -> Any:
+    return to_class(CheckpointCommand, x)
+
+
+def checkpoint_frame_from_dict(s: Any) -> CheckpointFrame:
+    return CheckpointFrame.from_dict(s)
+
+
+def checkpoint_frame_to_dict(x: CheckpointFrame) -> Any:
+    return to_class(CheckpointFrame, x)
+
+
+def checkpoint_recorded_event_from_dict(s: Any) -> CheckpointRecordedEvent:
+    return CheckpointRecordedEvent.from_dict(s)
+
+
+def checkpoint_recorded_event_to_dict(x: CheckpointRecordedEvent) -> Any:
+    return to_class(CheckpointRecordedEvent, x)
+
+
+def checkpoint_recorded_frame_from_dict(s: Any) -> CheckpointRecordedFrame:
+    return CheckpointRecordedFrame.from_dict(s)
+
+
+def checkpoint_recorded_frame_to_dict(x: CheckpointRecordedFrame) -> Any:
+    return to_class(CheckpointRecordedFrame, x)
+
+
+def checkpoint_refusal_from_dict(s: Any) -> CheckpointRefusal:
+    return CheckpointRefusal(s)
+
+
+def checkpoint_refusal_to_dict(x: CheckpointRefusal) -> Any:
+    return to_enum(CheckpointRefusal, x)
+
+
+def checkpoint_refused_event_from_dict(s: Any) -> CheckpointRefusedEvent:
+    return CheckpointRefusedEvent.from_dict(s)
+
+
+def checkpoint_refused_event_to_dict(x: CheckpointRefusedEvent) -> Any:
+    return to_class(CheckpointRefusedEvent, x)
+
+
+def checkpoint_refused_frame_from_dict(s: Any) -> CheckpointRefusedFrame:
+    return CheckpointRefusedFrame.from_dict(s)
+
+
+def checkpoint_refused_frame_to_dict(x: CheckpointRefusedFrame) -> Any:
+    return to_class(CheckpointRefusedFrame, x)
+
+
 def connect_failed_event_from_dict(s: Any) -> ConnectFailedEvent:
     return ConnectFailedEvent.from_dict(s)
 
@@ -2050,6 +2350,14 @@ def delivery_accepted_event_from_dict(s: Any) -> DeliveryAcceptedEvent:
 
 def delivery_accepted_event_to_dict(x: DeliveryAcceptedEvent) -> Any:
     return to_class(DeliveryAcceptedEvent, x)
+
+
+def delivery_attempt_from_dict(s: Any) -> int:
+    return from_int(s)
+
+
+def delivery_attempt_to_dict(x: int) -> Any:
+    return from_int(x)
 
 
 def handler_invoked_event_from_dict(s: Any) -> HandlerInvokedEvent:

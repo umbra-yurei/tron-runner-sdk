@@ -39,6 +39,8 @@ from .generated.protocol import (
     AnnouncedFrame,
     AuthenticatedFrame,
     AuthenticationFailedFrame,
+    CheckpointRecordedFrame,
+    CheckpointRefusedFrame,
     JobDeclarationResult,
     ProtocolErrorFrame,
     ProtocolViolation,
@@ -338,6 +340,9 @@ class Runner:
                 self._resolve_answer(frame.delivery_id, recorded=RecordedReport(frame.delivery_id, frame.late))
             case ReportRejectedFrame():
                 self._resolve_answer(frame.delivery_id, rejection=ReportRejectedError(frame.delivery_id, frame.reason))
+            case CheckpointRecordedFrame() | CheckpointRefusedFrame():
+                # This SDK sends no `checkpoint`, so nothing awaits an answer to one.
+                self._emit_error(MalformedFrameError(f"{frame.type.value} for a checkpoint never sent: {frame.delivery_id}"))
 
     def _announce(self, session: _Session, *, with_jobs: bool) -> None:
         jobs = [job.to_protocol(key) for key, job in self._declarations.items()] if with_jobs else []

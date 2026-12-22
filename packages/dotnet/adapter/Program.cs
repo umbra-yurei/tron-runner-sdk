@@ -48,6 +48,8 @@ while ((line = await Console.In.ReadLineAsync()) is not null)
                 var pending = Required(client);
                 background.Add(Task.Run(() => ReportPendingAsync(pending, report)));
                 break;
+            case AdapterCommandKindEnum.Checkpoint:
+                throw new InvalidOperationException("this SDK adapter does not expose run state");
             case AdapterCommandKindEnum.ListPending:
                 var ids = await Required(client).PendingDeliveriesAsync();
                 Emit(new PendingEvent { Type = PendingEventType.Pending, DeliveryIds = ids.ToList() }.ToJson());

@@ -7,6 +7,9 @@ import {
   type AdapterCommandKind,
   type AdapterErrorEvent,
   type AdapterEventKind,
+  type CheckpointCommand,
+  type CheckpointRecordedEvent,
+  type CheckpointRefusedEvent,
   type ConnectFailedEvent,
   type ConnectedEvent,
   type DeliveryAcceptedEvent,
@@ -23,7 +26,7 @@ import {
   type UnknownHandlerEvent,
 } from "../packages/typescript/src/generated/protocol.ts";
 
-export type AdapterCommand = StartCommand | ReportPendingCommand | ListPendingCommand | StopCommand;
+export type AdapterCommand = StartCommand | ReportPendingCommand | CheckpointCommand | ListPendingCommand | StopCommand;
 export type AdapterEvent =
   | ReadyEvent
   | ConnectedEvent
@@ -34,6 +37,8 @@ export type AdapterEvent =
   | UnknownHandlerEvent
   | ReportRecordedEvent
   | ReportRejectedEvent
+  | CheckpointRecordedEvent
+  | CheckpointRefusedEvent
   | PendingEvent
   | StoppedEvent
   | AdapterErrorEvent;
@@ -41,6 +46,7 @@ export type AdapterEvent =
 const commandDecoders: Record<AdapterCommandKind, (json: string) => AdapterCommand> = {
   start: Convert.toStartCommand,
   report_pending: Convert.toReportPendingCommand,
+  checkpoint: Convert.toCheckpointCommand,
   list_pending: Convert.toListPendingCommand,
   stop: Convert.toStopCommand,
 };
@@ -55,6 +61,8 @@ const eventDecoders: Record<AdapterEventKind, (json: string) => AdapterEvent> = 
   unknown_handler: Convert.toUnknownHandlerEvent,
   report_recorded: Convert.toReportRecordedEvent,
   report_rejected: Convert.toReportRejectedEvent,
+  checkpoint_recorded: Convert.toCheckpointRecordedEvent,
+  checkpoint_refused: Convert.toCheckpointRefusedEvent,
   pending: Convert.toPendingEvent,
   stopped: Convert.toStoppedEvent,
   error: Convert.toAdapterErrorEvent,

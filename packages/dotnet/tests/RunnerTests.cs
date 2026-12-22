@@ -511,6 +511,37 @@ public sealed class HandlerRoutingTests : IAsyncLifetime
         Assert.Equal("missing", exception.HandlerKey);
     }
 
+    // What a Tron with run state may send an SDK without it: `attempt` and `state` on a retry's work, and an answer to a
+    // checkpoint the SDK never sent, which is a fault that costs the connection nothing.
+    [Fact]
+    public async Task RunStateFramesAreToleratedWithoutRunStateSupport()
+    {
+        var delivery = Guid.NewGuid();
+        ReportFrame? report = null;
+        serverTask = ServeAsync(async ws =>
+        {
+            await WriteAsync(ws, new CheckpointRefusedFrame
+            {
+                Type = CheckpointRefusedEventType.CheckpointRefused,
+                DeliveryId = delivery,
+                Reason = CheckpointRefusalEnum.Superseded,
+            });
+            await SendWorkAsync(ws, delivery, "alpha", attempt: 2, state: "page 4 of 9");
+            report = await AcceptAndReceiveReportAsync(ws, delivery);
+        });
+
+        await using var runner = NewRunner();
+        runner.Handle("alpha", (_, _) => Task.FromResult(Outcome.Ok("resumed")));
+        await runner.ConnectAsync();
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
+        var raised = await fault.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await runner.StopAsync();
+
+        Assert.IsType<InvalidDataException>(raised);
+        Assert.Equal("resumed", report?.Outcome.Ok);
+        Assert.Null(report?.State);
+    }
+
     private Task ServeAsync(Func<WebSocket, Task> script) => Task.Run(async () =>
     {
         var context = await listener.GetContextAsync();
@@ -529,12 +560,14 @@ public sealed class HandlerRoutingTests : IAsyncLifetime
         }
     });
 
-    private static Task SendWorkAsync(WebSocket ws, Guid deliveryId, string handlerKey) => WriteAsync(ws, new WorkFrame
+    private static Task SendWorkAsync(WebSocket ws, Guid deliveryId, string handlerKey, long? attempt = null, string? state = null) => WriteAsync(ws, new WorkFrame
     {
         Type = WorkFrameType.Work,
         DeliveryId = deliveryId,
         JobId = Guid.NewGuid(),
         HandlerKey = handlerKey,
+        Attempt = attempt,
+        State = state,
         JobName = "nightly",
         RunId = Guid.NewGuid(),
         ScheduledFor = DateTime.UtcNow.ToString("O"),

@@ -7,6 +7,8 @@ export type JobRun = components["schemas"]["JobRunResponse"];
 export type RunStatus = components["schemas"]["RunStatus"];
 export type Job = components["schemas"]["JobResponse"];
 export type DeliveryState = components["schemas"]["DeliveryState"];
+export type DeliveryMode = components["schemas"]["JobDeliveryMode"];
+export type RetryPolicy = components["schemas"]["RetryPolicy"];
 
 export interface RunnerJobOptions {
   name: string;
@@ -14,6 +16,10 @@ export interface RunnerJobOptions {
   deliveryTimeoutSeconds?: number;
   /** Labels a runner must carry to be delivered this job. Omitted sends no `required_labels`. */
   requiredLabels?: readonly string[];
+  /** Defaults to `one_runner`. */
+  deliveryMode?: DeliveryMode;
+  /** Omitted sends no `retry_policy`, so a run gets one attempt. */
+  retryPolicy?: RetryPolicy;
 }
 
 const DEFAULT_DELIVERY_TIMEOUT_SECONDS = 30;
@@ -50,10 +56,11 @@ export class TronUser {
         target: { kind: "runner", handler_key: options.handlerKey },
         schedule: { kind: "interval", seconds: NEVER_SOON_INTERVAL_SECONDS },
         missed_run: { policy: "skip" },
-        delivery_mode: { mode: "one_runner" },
+        delivery_mode: options.deliveryMode ?? { mode: "one_runner" },
         delivery_timeout_seconds: options.deliveryTimeoutSeconds ?? DEFAULT_DELIVERY_TIMEOUT_SECONDS,
         lateness_threshold_seconds: LATENESS_THRESHOLD_SECONDS,
         ...(options.requiredLabels === undefined ? {} : { required_labels: [...options.requiredLabels] }),
+        ...(options.retryPolicy === undefined ? {} : { retry_policy: options.retryPolicy }),
       },
     });
     if (!data) throw new Error(`creating job failed: ${JSON.stringify(error)}`);

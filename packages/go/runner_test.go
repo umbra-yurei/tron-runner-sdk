@@ -783,6 +783,94 @@ func TestRunnerAcceptRefused(t *testing.T) {
 	r.Stop(context.Background())
 }
 
+// What a Tron with run state may send an SDK without it: `attempt` and `state` on a retry's work, and an answer to a
+// checkpoint the SDK never sent, which is an error that costs the connection nothing.
+func TestRunnerToleratesRunStateFrames(t *testing.T) {
+	reported := make(chan *generated.ReportFrame, 1)
+	fakeTron := newFakeTron(t, func(ctx context.Context, ws *websocket.Conn) error {
+		if _, err := newFakeRunnerHelper(ctx, ws, fakeRunnerOptions{ExpectHandlerKeys: []string{"handler-1"}, ExpectCapacity: 1}); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+
+		attempt, state := int64(2), "page 4 of 9"
+		for _, frame := range []marshaler{
+			&generated.CheckpointRecordedFrame{DeliveryID: "delivery-retry", Type: generated.TypeCheckpointRecorded},
+			&generated.CheckpointRefusedFrame{DeliveryID: "delivery-retry", Reason: generated.Superseded, Type: generated.TypeCheckpointRefused},
+			&generated.WorkFrame{
+				HandlerKey:     "handler-1",
+				DeliveryID:     "delivery-retry",
+				RunID:          "run-456",
+				JobID:          "job-789",
+				JobName:        "test-job",
+				ScheduledFor:   time.Now().Format(time.RFC3339),
+				AcceptDeadline: time.Now().Add(10 * time.Second).Format(time.RFC3339),
+				Attempt:        &attempt,
+				State:          &state,
+				Type:           generated.TypeWork,
+			},
+		} {
+			if err := sendFrame(ctx, ws, frame); err != nil {
+				return fmt.Errorf("send %T: %w", frame, err)
+			}
+		}
+		accept, err := readAcceptFrame(ctx, ws)
+		if err != nil {
+			return fmt.Errorf("read accept: %w", err)
+		}
+		accepted := generated.AcceptedFrame{DeliveryID: accept.DeliveryID, Secret: "secret", Type: generated.TypeAccepted}
+		if err := sendFrame(ctx, ws, &accepted); err != nil {
+			return fmt.Errorf("send accepted: %w", err)
+		}
+		report, err := readReportFrame(ctx, ws)
+		if err != nil {
+			return fmt.Errorf("read report: %w", err)
+		}
+		reported <- report
+		recorded := generated.ReportRecordedFrame{DeliveryID: report.DeliveryID, Type: generated.TypeReportRecorded}
+		return sendFrame(ctx, ws, &recorded)
+	})
+	defer fakeTron.Close()
+
+	fired := make(chan error, 8)
+	cfg := makeRunnerConfig(t, fakeTron.URL)
+	cfg.Hooks.OnError = func(err error) { fired <- err }
+	r, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := r.Handle("handler-1", func(ctx context.Context, d Delivery) Outcome { return Ok("resumed") }); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+
+	for _, kind := range []generated.ServerFrameKind{generated.ServerFrameKindCheckpointRecorded, generated.ServerFrameKindCheckpointRefused} {
+		select {
+		case err := <-fired:
+			var unexpected *UnexpectedFrameError
+			if !errors.As(err, &unexpected) || unexpected.Kind != kind {
+				t.Fatalf("OnError: expected *UnexpectedFrameError for %s, got %v", kind, err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("OnError was not called for %s", kind)
+		}
+	}
+	select {
+	case report := <-reported:
+		if report.Outcome.Ok == nil || *report.Outcome.Ok != "resumed" || report.State != nil {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+	case <-ctx.Done():
+		t.Fatal("the retry was not reported on the connection it was pushed on")
+	}
+	r.Stop(context.Background())
+}
+
 func TestRunnerReportRejected(t *testing.T) {
 	secret := "test-secret-reject"
 	var errorReceived error

@@ -2,8 +2,9 @@
 // (Postgres + the real runner WebSocket) as its own dev user. None of them tests
 // Tron's capacity-aware dispatch.
 import { declared, handler, ScenarioContext } from "./context.ts";
-import type { DeliveryState } from "./tron-client.ts";
-import type { AdapterCapability, JobDeclaration } from "../packages/typescript/src/generated/protocol.ts";
+import type { AdapterProcess } from "./adapter-process.ts";
+import type { DeliveryState, RetryPolicy, TronUser } from "./tron-client.ts";
+import type { AdapterCapability, CheckpointRefusal, JobDeclaration } from "../packages/typescript/src/generated/protocol.ts";
 import { PROTOCOL_VERSION } from "../packages/typescript/src/generated/protocol-version.ts";
 
 export interface Scenario {
@@ -65,6 +66,40 @@ const FUTURE_MESSAGE = "served despite an unknown outcome";
 const FUTURE_STATUS = "superseded_by_a_newer_tron";
 const FUTURE_REASON = "refused_by_a_newer_tron";
 const DECLARATION_WAIT_MS = 15_000;
+const RUN_STATE_HANDLER_KEY = "run-state-handler";
+const FIRST_STATE = "page 4 of 9";
+const LATER_STATE = "page 7 of 9";
+const STALE_STATE = "page 5 of 9, written by a superseded delivery";
+// Twice Tron's default run-state limit (32 KiB), which the Tron under test runs with.
+const OVERSIZED_STATE = "x".repeat(64 * 1024);
+// Leaves a checkpoint and its answer time to finish before the handler reports.
+const CHECKPOINTING_HANDLER_MS = 5_000;
+// A retry waits out its backoff and Tron's next scheduler tick (5 s).
+const RETRY_WAIT_MS = 30_000;
+
+const BASE_RETRY_POLICY = {
+  max_attempts: 3,
+  backoff: "exponential",
+  backoff_seconds: 5,
+  max_backoff_seconds: 60,
+  on_err: true,
+  on_accept_timeout: false,
+  on_disconnect: false,
+  on_network_error: false,
+  on_timeout: false,
+  on_retryable_status: false,
+  on_interrupted: false,
+  record_response_excerpt: false,
+  response_excerpt_max_bytes: 512,
+} satisfies RetryPolicy;
+const RETRY_ONCE_ON_DISCONNECT: RetryPolicy = {
+  ...BASE_RETRY_POLICY,
+  max_attempts: 2,
+  backoff: "fixed",
+  backoff_seconds: 1,
+  on_err: false,
+  on_disconnect: true,
+};
 
 function declaration(name: string, handlerKey: string, cron: string): JobDeclaration {
   return {
@@ -74,21 +109,7 @@ function declaration(name: string, handlerKey: string, cron: string): JobDeclara
     time_zone: DECLARED_TIME_ZONE,
     overlap_policy: "skip",
     notifications: { events: ["failed"] },
-    retry_policy: {
-      max_attempts: 3,
-      backoff: "exponential",
-      backoff_seconds: 5,
-      max_backoff_seconds: 60,
-      on_err: true,
-      on_accept_timeout: false,
-      on_disconnect: false,
-      on_network_error: false,
-      on_timeout: false,
-      on_retryable_status: false,
-      on_interrupted: false,
-      record_response_excerpt: false,
-      response_excerpt_max_bytes: 512,
-    },
+    retry_policy: BASE_RETRY_POLICY,
     delivery_timeout_seconds: DECLARED_DELIVERY_TIMEOUT_SECONDS,
     lateness_threshold_seconds: DECLARED_LATENESS_THRESHOLD_SECONDS,
   };
@@ -100,6 +121,39 @@ function check(condition: boolean, message: string): void {
 
 function checkEqual<T>(actual: T, expected: T, what: string): void {
   if (actual !== expected) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+/** Checkpoints `state` for the delivery and waits for Tron's `checkpoint_recorded`. */
+async function checkpointRecorded(adapter: AdapterProcess, deliveryId: string, state: string): Promise<void> {
+  adapter.send({ type: "checkpoint", delivery_id: deliveryId, state });
+  await adapter.expect("checkpoint_recorded", (event) => event.delivery_id === deliveryId);
+}
+
+/** Checkpoints `state` for the delivery and returns the typed reason Tron refused it with. */
+async function checkpointRefused(adapter: AdapterProcess, deliveryId: string, state: string): Promise<CheckpointRefusal> {
+  adapter.send({ type: "checkpoint", delivery_id: deliveryId, state });
+  return (await adapter.expect("checkpoint_refused", (event) => event.delivery_id === deliveryId)).reason;
+}
+
+/**
+ * Leaves a run on its second attempt: a first runner accepts it, checkpoints `FIRST_STATE` and dies, and Tron retries the run
+ * on a second runner, under another worker key, whose handler finishes after `retryDelayMs`.
+ */
+async function retriedOnAnotherRunner(context: ScenarioContext, user: TronUser, retryDelayMs: number) {
+  const token = await user.createWorkerKey("first runner");
+  const secretDirectory = context.scratchDirectory();
+  const first = await context.connect({ token, secretDirectory, handlers: [handler(RUN_STATE_HANDLER_KEY, "reply_ok", "never sent", NEVER_FINISHES_MS)] });
+  const jobId = await user.createRunnerJob({ name: "resumes", handlerKey: RUN_STATE_HANDLER_KEY, retryPolicy: RETRY_ONCE_ON_DISCONNECT });
+  const run = await user.triggerRun(jobId);
+  const firstAttempt = await first.expect("handler_invoked", (event) => event.run_id === run.id);
+  await checkpointRecorded(first, firstAttempt.delivery_id, FIRST_STATE);
+  await first.kill();
+  const second = await context.connect({
+    token: await user.createWorkerKey("second runner"),
+    handlers: [handler(RUN_STATE_HANDLER_KEY, "reply_ok", "resumed", retryDelayMs)],
+  });
+  const secondAttempt = await second.expect("handler_invoked", (event) => event.run_id === run.id, RETRY_WAIT_MS);
+  return { jobId, runId: run.id, token, secretDirectory, firstAttempt, second, secondAttempt };
 }
 
 export const scenarios: Scenario[] = [
@@ -515,6 +569,97 @@ export const scenarios: Scenario[] = [
       const done = await user.waitForRun(job, run.id, ["succeeded"], RUN_TIMEOUT_MS);
       checkEqual(done.deliveries[0]?.outcome_message, FALLBACK_MESSAGE, "the declaring runner's recorded message");
       checkEqual((await user.findJobsByName(FALLBACK_JOB_NAME)).length, 0, "jobs created from a declaration Tron cannot read");
+    },
+  },
+  {
+    name: "gives a retry on another runner the attempt number and the state the first attempt recorded",
+    requires: "run_state",
+    async run(context) {
+      const user = context.newUser();
+      const { jobId, runId, firstAttempt, second, secondAttempt } = await retriedOnAnotherRunner(context, user, 0);
+      checkEqual(firstAttempt.attempt, 1, "the first delivery's attempt");
+      checkEqual(firstAttempt.state, undefined, "the state of a run that has recorded none");
+      check(secondAttempt.delivery_id !== firstAttempt.delivery_id, "a retry must be a new delivery");
+      checkEqual(secondAttempt.attempt, 2, "the retry's attempt");
+      checkEqual(secondAttempt.state, FIRST_STATE, "the state the retry starts from");
+      await second.expect("report_recorded", (event) => event.delivery_id === secondAttempt.delivery_id);
+      const finished = await user.waitForRun(jobId, runId, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.state, FIRST_STATE, "the finished run's state");
+    },
+  },
+  {
+    name: "checkpoints run state while the handler runs, and each checkpoint replaces the last",
+    requires: "run_state",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("checkpoints"),
+        handlers: [handler(RUN_STATE_HANDLER_KEY, "reply_ok", "done", CHECKPOINTING_HANDLER_MS)],
+      });
+      const jobId = await user.createRunnerJob({ name: "checkpoints", handlerKey: RUN_STATE_HANDLER_KEY });
+      const run = await user.triggerRun(jobId);
+      const invoked = await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      for (const state of [FIRST_STATE, LATER_STATE]) {
+        await checkpointRecorded(adapter, invoked.delivery_id, state);
+        // Tron answers only once the state is stored, so it is readable straight away.
+        checkEqual((await user.getRun(jobId, run.id)).state, state, "the run's state after a recorded checkpoint");
+      }
+      await adapter.expect("report_recorded", (event) => event.delivery_id === invoked.delivery_id);
+      const finished = await user.waitForRun(jobId, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.state, LATER_STATE, "the finished run's state");
+    },
+  },
+  {
+    name: "surfaces an oversized checkpoint as a typed too_large refusal that keeps the run's state",
+    requires: "run_state",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("oversized"),
+        handlers: [handler(RUN_STATE_HANDLER_KEY, "reply_ok", "done", CHECKPOINTING_HANDLER_MS)],
+      });
+      const jobId = await user.createRunnerJob({ name: "oversized", handlerKey: RUN_STATE_HANDLER_KEY });
+      const run = await user.triggerRun(jobId);
+      const invoked = await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      await checkpointRecorded(adapter, invoked.delivery_id, FIRST_STATE);
+      checkEqual(await checkpointRefused(adapter, invoked.delivery_id, OVERSIZED_STATE), "too_large", "the refusal");
+      // The refusal costs the delivery nothing: it still reports, and the last recorded state stands.
+      const finished = await user.waitForRun(jobId, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.state, FIRST_STATE, "the finished run's state");
+    },
+  },
+  {
+    name: "surfaces a checkpoint from a delivery the run was retried away from as a typed superseded refusal",
+    requires: "run_state",
+    async run(context) {
+      const user = context.newUser();
+      const retried = await retriedOnAnotherRunner(context, user, NEVER_FINISHES_MS);
+      await checkpointRecorded(retried.second, retried.secondAttempt.delivery_id, LATER_STATE);
+      // The first runner comes back holding the first attempt's secret, which was valid until the retry replaced it.
+      const returned = await context.connect({
+        token: retried.token,
+        secretDirectory: retried.secretDirectory,
+        handlers: [handler(RUN_STATE_HANDLER_KEY, "reply_ok", "unused")],
+      });
+      checkEqual(await checkpointRefused(returned, retried.firstAttempt.delivery_id, STALE_STATE), "superseded", "the refusal");
+      checkEqual((await user.getRun(retried.jobId, retried.runId)).state, LATER_STATE, "the run's state after the stale checkpoint");
+    },
+  },
+  {
+    name: "surfaces a checkpoint on a job delivered to every connected runner as a typed not_single_runner refusal",
+    requires: "run_state",
+    async run(context) {
+      const user = context.newUser();
+      const adapter = await context.connect({
+        token: await user.createWorkerKey("broadcast"),
+        handlers: [handler(RUN_STATE_HANDLER_KEY, "reply_ok", "done", CHECKPOINTING_HANDLER_MS)],
+      });
+      const jobId = await user.createRunnerJob({ name: "broadcast", handlerKey: RUN_STATE_HANDLER_KEY, deliveryMode: { mode: "every_connected" } });
+      const run = await user.triggerRun(jobId);
+      const invoked = await adapter.expect("handler_invoked", (event) => event.run_id === run.id);
+      checkEqual(await checkpointRefused(adapter, invoked.delivery_id, FIRST_STATE), "not_single_runner", "the refusal");
+      const finished = await user.waitForRun(jobId, run.id, ["succeeded"], RUN_TIMEOUT_MS);
+      checkEqual(finished.state ?? undefined, undefined, "the finished run's state");
     },
   },
 ];
