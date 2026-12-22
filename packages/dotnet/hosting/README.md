@@ -44,7 +44,7 @@ builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
 ```
 
 `new TronJobInvoker(app)` runs a named job through the same scope, filters, and exception mapping without connecting
-to Tron. Pass a `TronJobContext` object initializer to seed a run id or scheduled time in tests.
+to Tron. Pass a `TronJobContext` object initializer to seed a run id, scheduled time, attempt or run state in tests.
 
 `Tron` configuration: `Url`, `WorkerKey`, `SecretDirectory`, and optionally `Enabled` (default `true`), `Labels`,
 `ConcurrencyCapacity` (default 1), `DisplayName`, `FailOnRefusedDeclaration` (default `false`, see [Health check](#health-check)) and `Jobs:<name>:Cron` / `Jobs:<name>:Manual` / `Jobs:<name>:TimeZone` overrides. The options
@@ -95,6 +95,91 @@ manual job. Configuration switches a job per deployment:
 
 A manual declaration needs a Tron that takes them. An older Tron refuses it; the refusal is logged and reported by the
 health check, and the job's handler is still served.
+
+## Attempts and run state
+
+`context.Attempt` is 1 for a run's first attempt and 2 for its first retry. `context.State` is a small value Tron keeps with
+the run, so a retry, on this or any other replica, resumes where the last attempt stopped:
+
+<!-- run-state-example:start -->
+```csharp
+public sealed record ImportProgress(int LastPage);
+
+[TronJob("import-orders", Cron = "0 0 2 * * *", Retries = 3)]
+public sealed class ImportOrdersJob(IOrderSource orders) : ITronJob
+{
+    public async Task<Outcome> RunAsync(TronJobContext context, CancellationToken cancellationToken)
+    {
+        var progress = await context.State.GetAsync<ImportProgress>() ?? new ImportProgress(0);
+        var more = true;
+        while (more)
+        {
+            var page = progress.LastPage + 1;
+            more = await orders.ImportPageAsync(page, cancellationToken);
+            progress = new ImportProgress(page);
+            await context.State.SetAsync(progress, cancellationToken); // returns once Tron has stored it
+        }
+
+        return Outcome.Ok($"imported up to page {progress.LastPage} on attempt {context.Attempt}");
+    }
+}
+```
+<!-- run-state-example:end -->
+
+`SetAsync` completes only when Tron has stored the state, and each call replaces the previous one. A page is imported
+again only if the attempt ended between importing it and storing the state, so keep each step safe to repeat.
+
+State also correlates a run with work started elsewhere. Record the id first, and a retry picks the same work up instead of
+starting it twice:
+
+```csharp
+var export = await context.State.GetAsync<ExportStarted>();
+if (export is null)
+{
+    export = new ExportStarted(Guid.NewGuid());
+    await context.State.SetAsync(export, cancellationToken);
+}
+
+await exports.StartOrResumeAsync(export.ExportId, cancellationToken);
+```
+
+The state is JSON, written and read with `System.Text.Json`. When trimming or publishing with native AOT, pass the type's
+metadata from a `JsonSerializerContext`: `context.State.GetAsync(AppJson.Default.ImportProgress)` and
+`context.State.SetAsync(progress, AppJson.Default.ImportProgress, cancellationToken)`. `GetAsync` returns `default` when the
+run has no state (`context.State.Raw` is then `null`) and throws `JsonException` when the state is not that type, so keep
+old states readable when you change the type.
+
+- **One runner only.** Only a job with the default `TronDelivery.OneRunner` has run state.
+- **Small.** Tron takes at most 32 KiB by default. Store a position or an id, not the data.
+- **Not for secrets.** Tron stores the state as given and shows it to the job's owner.
+
+`SetAsync` throws `CheckpointRefusedException` when Tron refuses the state; the last recorded state stands and the run can
+still report. Its `Reason` is `TooLarge`, `NotSingleRunner`, or `Superseded` when the run has moved on to another attempt
+or finished, in which case stop the work. Against a Tron that predates run state, `Attempt` is 1, there is no state and
+`SetAsync` throws `RunStateNotSupportedException`.
+
+To record a last state together with the result, return `Outcome.Ok("done").WithState(json)`. A final state that is refused never
+loses the result; the runner logs why it was not recorded.
+
+`TronJobInvoker` runs the resume path without Tron. A `TronRunState` you create is kept in memory and holds what the job
+recorded:
+
+<!-- run-state-test-example:start -->
+```csharp
+var invoker = new TronJobInvoker(host);
+var state = new TronRunState();
+
+// The first attempt imports pages 1 and 2, then fails.
+var first = await invoker.InvokeAsync("import-orders", new TronJobContext { State = state });
+Assert.False(first.IsOk);
+Assert.Equal(new ImportProgress(2), await state.GetAsync<ImportProgress>());
+
+// The retry starts at page 3.
+orders.FailOnPage = null;
+var second = await invoker.InvokeAsync("import-orders", new TronJobContext { Attempt = 2, State = state });
+Assert.Equal("imported up to page 3 on attempt 2", second.Message);
+```
+<!-- run-state-test-example:end -->
 
 ## Health check
 

@@ -17,6 +17,20 @@ public sealed record Outcome
     /// <summary>The message Tron records with the run.</summary>
     public string Message { get; }
 
+    /// <summary>The run's final state sent with the report, or <see langword="null"/> to leave the run's state as it is.</summary>
+    public string? State { get; private init; }
+
+    /// <summary>
+    /// This outcome with a final run state, recorded together with the result under the rules of
+    /// <see cref="RunnerClient.CheckpointAsync"/>. A state that is not recorded never loses the result: see
+    /// <see cref="ReportReceipt.StateRefused"/>.
+    /// </summary>
+    public Outcome WithState(string state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return this with { State = state };
+    }
+
     /// <summary>The run succeeded.</summary>
     public static Outcome Ok(string message) => new(true, message);
 

@@ -511,10 +511,8 @@ public sealed class HandlerRoutingTests : IAsyncLifetime
         Assert.Equal("missing", exception.HandlerKey);
     }
 
-    // What a Tron with run state may send an SDK without it: `attempt` and `state` on a retry's work, and an answer to a
-    // checkpoint the SDK never sent, which is a fault that costs the connection nothing.
     [Fact]
-    public async Task RunStateFramesAreToleratedWithoutRunStateSupport()
+    public async Task AnAnswerToACheckpointNeverSentIsAFaultThatCostsTheConnectionNothing()
     {
         var delivery = Guid.NewGuid();
         ReportFrame? report = null;

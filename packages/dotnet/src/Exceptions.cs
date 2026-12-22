@@ -49,6 +49,33 @@ public sealed class ReportRejectedException : TronRunnerException
     public ReportRejectionEnum Reason { get; }
 }
 
+/// <summary>Tron did not record a checkpoint. The run keeps its previous state, and the delivery can still report.</summary>
+public sealed class CheckpointRefusedException : TronRunnerException
+{
+    public CheckpointRefusedException(Guid deliveryId, CheckpointRefusalEnum reason)
+        : base($"Tron refused the checkpoint for delivery {deliveryId}: {reason}")
+    {
+        DeliveryId = deliveryId;
+        Reason = reason;
+    }
+
+    public Guid DeliveryId { get; }
+
+    /// <summary>
+    /// Why. <c>Superseded</c> means the run moved on to another delivery or finished, so this one should stop working.
+    /// </summary>
+    public CheckpointRefusalEnum Reason { get; }
+}
+
+/// <summary>The connected Tron predates run state, so a checkpoint cannot be recorded. The delivery can still report.</summary>
+public sealed class RunStateNotSupportedException : TronRunnerException
+{
+    public RunStateNotSupportedException(Guid deliveryId)
+        : base($"run state not supported by this server; the checkpoint for delivery {deliveryId} was not recorded") => DeliveryId = deliveryId;
+
+    public Guid DeliveryId { get; }
+}
+
 /// <summary>Tron answered a frame this runner sent with <c>protocol_error</c>.</summary>
 public sealed class ProtocolViolationException : TronRunnerException
 {

@@ -47,6 +47,15 @@ public sealed class TronJobContext
     /// <summary>When the run was due.</summary>
     public DateTimeOffset ScheduledFor { get; init; }
 
+    /// <summary>Which attempt of the run this is: 1 for the first, 2 for the first retry.</summary>
+    public int Attempt { get; init; } = 1;
+
+    /// <summary>
+    /// The run's typed state, shared by every attempt of the run: a retry, on this or any other runner, reads what an
+    /// earlier attempt recorded. A test can seed it with <see cref="TronRunState(string?)"/> and read it after the run.
+    /// </summary>
+    public TronRunState State { get; init; } = new();
+
     /// <summary>The DI scope created for this run; it is disposed when the run ends.</summary>
     public IServiceProvider Services { get; internal set; } = EmptyServices.Instance;
 

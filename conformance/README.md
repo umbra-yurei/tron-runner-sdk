@@ -106,9 +106,9 @@ itself tested.
 
 ## Registered adapters
 
-- `reference-typescript` — the reference adapter in `adapters/reference/`. It implements `run_state`, but no adapter in
-  `adapters.json` declares that capability until an SDK exposes run state, so its scenarios are skipped by default. To run them,
-  copy the reference adapter's entry to another file, add `run_state` to its `capabilities`, and pass the file with `--registry`.
+- `reference-typescript` — the reference adapter in `adapters/reference/`. It implements `run_state` but does not declare it in
+  `adapters.json`; of the registered adapters only `dotnet` does. To run those scenarios against the reference adapter, copy its
+  entry to another file, add `run_state` to its `capabilities`, and pass the file with `--registry`.
 - `python` — `conformance/adapters/python/adapter.py`, over the public API of `cruma-tron-runner`; it needs the virtualenv at
   `packages/python/.venv` described above.
 - `rust` — `packages/rust/conformance-adapter`, a binary over the public API of the `cruma-tron-runner` crate. The harness

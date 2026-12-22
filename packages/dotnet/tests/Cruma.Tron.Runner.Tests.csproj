@@ -14,6 +14,10 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
   <ItemGroup>
+    <!-- One scripted Tron for both test projects. -->
+    <Compile Include="../hosting-tests/MockTron.cs" Link="MockTron.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../src/Cruma.Tron.Runner.csproj" />
   </ItemGroup>
 </Project>
