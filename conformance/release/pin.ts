@@ -19,11 +19,11 @@ export interface TronPin {
 }
 
 export const TRON_PIN: TronPin = {
-  describes: "Tron main 1851ba6, which takes job declarations: the Tron the release after production v0.1.18 ships",
-  tron: { directoryVariable: "TRON_DIR", directory: "../tron", commit: "1851ba6623120fcf92c62e2ff9c2d36657bb3227" },
-  umbraAuth: { directoryVariable: "UMBRA_AUTH_DIR", directory: "../umbra-auth", commit: "873deef712f6c0a3a0582d362d0aff772c043fcd" },
-  crumaWebApi: { directoryVariable: "CRUMA_WEB_API_DIR", directory: "../cruma-web-api", commit: "86a1fe133b5cdc5ce3ee1ee32f08569256bd7628" },
-  crumaContracts: { directoryVariable: "CRUMA_CONTRACTS_DIR", directory: "../cruma-contracts", commit: "3952c98d79ebd3972c080b07e15827102de4cefd" },
+  describes: "Tron v0.1.35, a release that takes manual declarations (v0.1.31 or later)",
+  tron: { directoryVariable: "TRON_DIR", directory: "../tron", commit: "0595d8c1899098389f4c39fae4027a5d0443a528" },
+  umbraAuth: { directoryVariable: "UMBRA_AUTH_DIR", directory: "../umbra-auth", commit: "0a0f04f543978c9aceba878e3a5c3e0745121bb0" },
+  crumaWebApi: { directoryVariable: "CRUMA_WEB_API_DIR", directory: "../cruma-web-api", commit: "f283f6d0de7f079010ba613d7f21f6cd4548773b" },
+  crumaContracts: { directoryVariable: "CRUMA_CONTRACTS_DIR", directory: "../cruma-contracts", commit: "9bb3b3c00ff5b2a735bc65b68ffb2c1b7faf7d63" },
 };
 
 export const POSTGRES_IMAGE = "docker.io/library/postgres:17-alpine";

@@ -129,7 +129,9 @@ fn whole(value: i64, what: &str) -> Result<u32, ()> {
 
 /// The harness's wire declaration, rebuilt through the SDK's public `JobDeclaration` builder.
 fn declaration(wire: protocol::JobDeclaration) -> Result<JobDeclaration, ()> {
-    let cron = wire.cron.ok_or_else(|| fail("this SDK adapter does not expose manual declarations"))?;
+    let cron = wire
+        .cron
+        .ok_or_else(|| fail("this SDK adapter does not expose manual declarations"))?;
     let mut declaration = JobDeclaration::new(wire.name, cron);
     if let Some(time_zone) = wire.time_zone {
         declaration = declaration.time_zone(time_zone);
