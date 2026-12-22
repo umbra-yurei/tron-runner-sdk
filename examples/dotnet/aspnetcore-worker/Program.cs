@@ -1,17 +1,22 @@
+// docs:start
 using Cruma.Tron.Runner;
 using Cruma.Tron.Runner.Hosting;
+// docs:hide
 using Microsoft.EntityFrameworkCore;
+// docs:show
 
 var builder = WebApplication.CreateBuilder(args);
 
 // An ordinary application service; Tron jobs get it from dependency injection like any other consumer.
 builder.Services.AddScoped<IReportService, ReportService>();
 
+// docs:hide
 // A scoped DbContext. A job resolves it from its run's DI scope, exactly like a request handler does, so each run gets
 // its own instance. The connection string comes from configuration (ConnectionStrings:Reports).
 builder.Services.AddDbContext<ReportDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("Reports")));
 
+// docs:show
 // /healthz reports the runner: Healthy while connected with every declaration applied, Degraded otherwise. It is
 // never Unhealthy unless you set FailureStatus, so a Tron outage does not make the platform restart the app.
 builder.Services.AddHealthChecks().AddTronRunnerCheck();
@@ -23,11 +28,13 @@ builder.Services.AddTronRunner(builder.Configuration.GetSection("Tron"))
 
 var app = builder.Build();
 
+// docs:hide
 using (var scope = app.Services.CreateScope())
 {
     scope.ServiceProvider.GetRequiredService<ReportDbContext>().Database.EnsureCreated();
 }
 
+// docs:show
 app.MapHealthChecks("/healthz");
 app.MapGet("/", () => "aspnetcore-worker is running");
 
@@ -53,6 +60,7 @@ public sealed class SendReportJob(IReportService reports, ILogger<SendReportJob>
         return Outcome.Ok("sent the daily report");
     }
 }
+// docs:end
 
 public interface IReportService
 {
