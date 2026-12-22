@@ -269,7 +269,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         var jobLogger = loggerFactory.CreateLogger(RunnerLogCategory);
         foreach (var job in jobs)
         {
-            created.Handle(job.Name, job.Handler(scopes, jobLogger, instruments), job.Declaration(options));
+            created.Handle(job.Name, job.Handler(created, scopes, jobLogger, instruments), job.Declaration(options));
         }
 
         created.Faulted += ex =>

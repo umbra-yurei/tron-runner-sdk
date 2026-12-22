@@ -48,8 +48,8 @@ await runner.StopAsync(); // finish in-flight work, report it, then close
   the report, so a restarted process can still report with `ReportPendingAsync`. A secret directory that does not
   exist is created 0700; an existing one that group or others can access is refused with
   `InsecureSecretDirectoryException` (the SDK never changes permissions on a directory it did not create).
-- Typed refusals: `AcceptRefusedException`, `ReportRejectedException`, `ConnectFailedException`,
-  `ProtocolViolationException`.
+- Typed refusals: `AcceptRefusedException`, `ReportRejectedException`, `CheckpointRefusedException`,
+  `ConnectFailedException`, `ProtocolViolationException`.
 - Connection state: `IsConnected` is `true` while a session is announced and `false` before `ConnectAsync`
   completes, while reconnecting and once stopped. `SessionLost` (with the session id) is raised when an announced
   session drops, before the reconnect that ends in the next `SessionStarted`; stopping or disposing raises nothing.
@@ -57,6 +57,39 @@ await runner.StopAsync(); // finish in-flight work, report it, then close
 Routing: register one handler per key with `Handle(key, handler)`; each `work` frame names the handler it was
 dispatched for (`HandlerKey`) and the SDK runs that handler. A delivery whose key has no registered handler is not
 accepted and raises `UnknownHandlerException` (with `DeliveryId` and `HandlerKey`) through `Faulted`.
+
+## Attempts and run state
+
+`delivery.Attempt` is 1 for a run's first attempt and 2 for its first retry. `delivery.State` is the string an earlier
+attempt last recorded for the run, on any runner, or `null`. Record a new one while the handler runs:
+
+```csharp
+runner.Handle("import-orders", async (delivery, cancellationToken) =>
+{
+    var page = delivery.State is { } last ? int.Parse(last, CultureInfo.InvariantCulture) + 1 : 1;
+    while (await ImportPageAsync(page, cancellationToken))
+    {
+        await runner.CheckpointAsync(delivery.DeliveryId, page.ToString(CultureInfo.InvariantCulture), cancellationToken);
+        page++;
+    }
+
+    return Outcome.Ok($"imported {page} pages");
+});
+```
+
+`CheckpointAsync` returns once Tron has stored the state, and each checkpoint replaces the previous one. If the connection
+drops before the answer, it is sent again on the next connection. `Outcome.Ok(...).WithState(state)` records a final state
+together with the result.
+
+- Only the accepted delivery of a job that delivers to one runner has run state.
+- Tron takes at most 32 KiB by default, and stores the string as given.
+- Never put secrets in it: Tron shows it to the job's owner.
+
+A refusal is a `CheckpointRefusedException` with a typed `Reason` (`TooLarge`, `NotSingleRunner`, `Superseded`, …). The run
+keeps its previous state, the connection stays up and the delivery can still report. `Superseded` means the run moved on to
+another attempt or finished: stop the work. A refused final state never loses the result; `ReportReceipt.StateRefused` says
+why. Against a Tron that predates run state, `Attempt` is 1, `State` is `null`, `CheckpointAsync` throws
+`RunStateNotSupportedException`, and a report with a final state is recorded without it (`ReportReceipt.StateNotSupported`).
 
 ## Declaring a job beside its handler
 

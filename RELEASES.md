@@ -64,6 +64,15 @@ declaration hash are unchanged. A manual declaration needs a Tron that takes the
 the runner announces its cron declarations without the manual ones and reports each manual one as refused (logged,
 raised through `JobDeclared`, seen by the health check); every handler is still served.
 
+.NET handlers see which attempt of the run they are and can keep a small state that survives retries on any runner.
+`Delivery` gains `Attempt` and `State`, `RunnerClient.CheckpointAsync(deliveryId, state)` returns once Tron has stored the
+new state, and `Outcome.WithState(state)` sends a final one with the report. In a hosted job they are `context.Attempt` and the
+typed `context.State.GetAsync<T>()` / `SetAsync<T>(value)`, with `JsonTypeInfo<T>` overloads for trimming and native AOT, and
+`TronJobInvoker` can seed both to test a resume. A refused state is a `CheckpointRefusedException` with the typed reason and
+costs neither the connection nor the result. All of it is additive: `Delivery`'s and `ReportReceipt`'s constructors are
+unchanged. Run state needs Tron v0.1.34 or later; against an older one `Attempt` is 1, `State` is `null`, a checkpoint throws
+`RunStateNotSupportedException` and a final state is dropped while the result is recorded.
+
 `Cruma.Tron.Runner` also gains connection state, for health checks: `RunnerClient.IsConnected` is `true` while a
 session is announced and `false` while reconnecting, and `RunnerClient.SessionLost` is raised with the session id when
 an announced session drops, before the runner reconnects. Stopping or disposing the runner raises no `SessionLost`.

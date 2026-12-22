@@ -49,7 +49,10 @@ while ((line = await Console.In.ReadLineAsync()) is not null)
                 background.Add(Task.Run(() => ReportPendingAsync(pending, report)));
                 break;
             case AdapterCommandKindEnum.Checkpoint:
-                throw new InvalidOperationException("this SDK adapter does not expose run state");
+                var checkpoint = CheckpointCommand.FromJson(line);
+                var checkpointing = Required(client);
+                background.Add(Task.Run(() => CheckpointAsync(checkpointing, checkpoint)));
+                break;
             case AdapterCommandKindEnum.ListPending:
                 var ids = await Required(client).PendingDeliveriesAsync();
                 Emit(new PendingEvent { Type = PendingEventType.Pending, DeliveryIds = ids.ToList() }.ToJson());
@@ -103,6 +106,8 @@ async Task<RunnerClient> StartAsync(StartCommand command)
                 RunId = delivery.RunId,
                 JobId = delivery.JobId,
                 JobName = delivery.JobName,
+                Attempt = delivery.Attempt,
+                State = delivery.State,
             }.ToJson());
             await Task.Delay(TimeSpan.FromMilliseconds(script.DelayMs), cancellation);
             return script.Outcome == HandlerOutcomeKindEnum.ReplyOk ? Outcome.Ok(script.Message) : Outcome.Err(script.Message);
@@ -158,6 +163,23 @@ async Task ReportPendingAsync(RunnerClient runner, ReportPendingCommand command)
     catch (ReportRejectedException rejection)
     {
         Emit(new ReportRejectedEvent { Type = ReportRejectedEventType.ReportRejected, DeliveryId = rejection.DeliveryId, Reason = rejection.Reason }.ToJson());
+    }
+    catch (Exception ex)
+    {
+        Fail(ex.Message);
+    }
+}
+
+async Task CheckpointAsync(RunnerClient runner, CheckpointCommand command)
+{
+    try
+    {
+        await runner.CheckpointAsync(command.DeliveryId, command.State);
+        Emit(new CheckpointRecordedEvent { Type = CheckpointRecordedEventType.CheckpointRecorded, DeliveryId = command.DeliveryId }.ToJson());
+    }
+    catch (CheckpointRefusedException refusal)
+    {
+        Emit(new CheckpointRefusedEvent { Type = CheckpointRefusedEventType.CheckpointRefused, DeliveryId = refusal.DeliveryId, Reason = refusal.Reason }.ToJson());
     }
     catch (Exception ex)
     {

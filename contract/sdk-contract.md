@@ -70,6 +70,9 @@ checks is marked **[tested]**.
      Tron answers `checkpoint_recorded`.
    - `checkpoint_refused` is a typed error carrying the closed `CheckpointRefusal` reason. It ends neither the connection
      nor the delivery, which still reports. **[tested: too_large, superseded, not_single_runner]**
+   - A Tron without run state cannot decode a `checkpoint`, or a `report` carrying `state`, and answers `protocol_error`
+     `malformed_message`, which names no delivery. Tron answers a connection's frames in order, so the SDK matches it to the
+     oldest unanswered one: a checkpoint fails with a typed not-supported error, a report is sent again without its state.
 9. **Graceful drain and shutdown.** `stop` stops taking new work, waits for in-flight handlers to finish and for
    their reports to be answered, then closes the connection and returns. **[tested]**
 

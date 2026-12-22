@@ -103,9 +103,10 @@ internal sealed class TronJobRegistration
 
     /// <summary>
     /// A handler that runs each delivery in its own DI scope with this job resolved inside it, inside a
-    /// <see cref="TronTelemetry.RunActivityName"/> span and recorded on the run instruments.
+    /// <see cref="TronTelemetry.RunActivityName"/> span and recorded on the run instruments. The run's state is
+    /// recorded through <paramref name="client"/>.
     /// </summary>
-    internal RunnerHandler Handler(IServiceScopeFactory scopes, ILogger logger, TronRunInstruments instruments) => async (delivery, cancellationToken) =>
+    internal RunnerHandler Handler(RunnerClient client, IServiceScopeFactory scopes, ILogger logger, TronRunInstruments instruments) => async (delivery, cancellationToken) =>
     {
         using var telemetry = instruments.Start(delivery);
         var context = new TronJobContext
@@ -115,6 +116,8 @@ internal sealed class TronJobRegistration
             JobId = delivery.JobId,
             JobName = delivery.JobName,
             ScheduledFor = delivery.ScheduledFor,
+            Attempt = delivery.Attempt,
+            State = new TronRunState(delivery.State, (state, token) => client.CheckpointAsync(delivery.DeliveryId, state, token)),
         };
         return await InvokeAsync(scopes, logger, context, cancellationToken, telemetry).ConfigureAwait(false);
     };

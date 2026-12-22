@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Channels;
 using Cruma.Tron.Runner.Generated;
+using Xunit;
 
 namespace Cruma.Tron.Runner.Hosting.Tests;
 
@@ -131,7 +132,14 @@ internal sealed class MockSession
     }
 
     /// <summary>Pushes work for <paramref name="handlerKey"/>.</summary>
-    public Task SendWorkAsync(Guid deliveryId, string handlerKey, Guid runId, Guid jobId, DateTimeOffset scheduledFor) =>
+    public Task SendWorkAsync(
+        Guid deliveryId,
+        string handlerKey,
+        Guid runId,
+        Guid jobId,
+        DateTimeOffset scheduledFor,
+        long? attempt = null,
+        string? state = null) =>
         WriteAsync(new WorkFrame
         {
             Type = WorkFrameType.Work,
@@ -140,6 +148,8 @@ internal sealed class MockSession
             HandlerKey = handlerKey,
             JobName = handlerKey,
             RunId = runId,
+            Attempt = attempt,
+            State = state,
             ScheduledFor = scheduledFor.UtcDateTime.ToString("O"),
             AcceptDeadline = DateTime.UtcNow.AddSeconds(30).ToString("O"),
         }.ToJson());
@@ -156,13 +166,47 @@ internal sealed class MockSession
         await WriteAsync(new AcceptedFrame { Type = AcceptedFrameType.Accepted, DeliveryId = deliveryId, Secret = SecretFor(deliveryId) }.ToJson());
     }
 
-    /// <summary>Reads the next report and records it, as late when <paramref name="late"/> is set.</summary>
-    public async Task<ReportFrame> ReceiveReportAsync(bool late = false)
+    /// <summary>Pushes work for <paramref name="handlerKey"/> and answers its accept; returns the delivery's id.</summary>
+    public async Task<Guid> StartRunAsync(string handlerKey, long? attempt = null, string? state = null)
     {
-        var report = ReportFrame.FromJson(await ReadAsync());
-        await WriteAsync(new ReportRecordedFrame { Type = ReportRecordedEventType.ReportRecorded, DeliveryId = report.DeliveryId, Late = late }.ToJson());
+        var deliveryId = Guid.NewGuid();
+        await SendWorkAsync(deliveryId, handlerKey, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, attempt, state);
+        await AcceptAsync(deliveryId);
+        return deliveryId;
+    }
+
+    /// <summary>Reads the next report and records it, as late when <paramref name="late"/> is set.</summary>
+    public async Task<ReportFrame> ReceiveReportAsync(bool late = false, CheckpointRefusalEnum? stateRefused = null)
+    {
+        var report = await ReadReportAsync();
+        await WriteAsync(new ReportRecordedFrame { Type = ReportRecordedEventType.ReportRecorded, DeliveryId = report.DeliveryId, Late = late, StateRefused = stateRefused }.ToJson());
         return report;
     }
+
+    /// <summary>Reads the next report without answering it.</summary>
+    public async Task<ReportFrame> ReadReportAsync()
+    {
+        var json = await ReadAsync();
+        Assert.Equal(RunnerFrameKindEnum.Report, RunnerFrameTag.FromJson(json).Type);
+        return ReportFrame.FromJson(json);
+    }
+
+    /// <summary>Reads the next checkpoint, which must be the runner's next frame, without answering it.</summary>
+    public async Task<CheckpointFrame> ReadCheckpointAsync()
+    {
+        var json = await ReadAsync();
+        Assert.Equal(RunnerFrameKindEnum.Checkpoint, RunnerFrameTag.FromJson(json).Type);
+        return CheckpointFrame.FromJson(json);
+    }
+
+    /// <summary>Answers a checkpoint: recorded, or refused with <paramref name="refusal"/>.</summary>
+    public Task AnswerCheckpointAsync(Guid deliveryId, CheckpointRefusalEnum? refusal = null) => WriteAsync(refusal is { } reason
+        ? new CheckpointRefusedFrame { Type = CheckpointRefusedEventType.CheckpointRefused, DeliveryId = deliveryId, Reason = reason }.ToJson()
+        : new CheckpointRecordedFrame { Type = CheckpointRecordedEventType.CheckpointRecorded, DeliveryId = deliveryId }.ToJson());
+
+    /// <summary>Answers as a Tron that cannot decode the runner's last frame does; the connection stays open.</summary>
+    public Task AnswerMalformedAsync() =>
+        WriteAsync(new ProtocolErrorFrame { Type = ProtocolErrorFrameType.ProtocolError, Reason = ProtocolViolationEnum.MalformedMessage }.ToJson());
 
     /// <summary>A whole delivery: work, accept, report. Returns the report.</summary>
     public async Task<ReportFrame> RunAsync(string handlerKey, Guid? runId = null)
