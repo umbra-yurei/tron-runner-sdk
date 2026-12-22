@@ -19,6 +19,8 @@ from .generated.protocol import (
     AuthenticateFrame,
     AuthenticateFrameType,
     AuthenticationFailedFrame,
+    CheckpointRecordedFrame,
+    CheckpointRefusedFrame,
     JobDeclaration,
     ProtocolErrorFrame,
     ReportFrame,
@@ -36,6 +38,8 @@ from .generated.protocol import (
     announced_frame_from_dict,
     authenticated_frame_from_dict,
     authentication_failed_frame_from_dict,
+    checkpoint_recorded_frame_from_dict,
+    checkpoint_refused_frame_from_dict,
     protocol_error_frame_from_dict,
     report_recorded_frame_from_dict,
     report_rejected_frame_from_dict,
@@ -53,6 +57,8 @@ ServerFrame = (
     | AcceptRefusedFrame
     | ReportRecordedFrame
     | ReportRejectedFrame
+    | CheckpointRecordedFrame
+    | CheckpointRefusedFrame
     | ProtocolErrorFrame
 )
 
@@ -65,6 +71,8 @@ _DECODERS: dict[ServerFrameKind, Callable[[Any], ServerFrame]] = {
     ServerFrameKind.ACCEPT_REFUSED: accept_refused_frame_from_dict,
     ServerFrameKind.REPORT_RECORDED: report_recorded_frame_from_dict,
     ServerFrameKind.REPORT_REJECTED: report_rejected_frame_from_dict,
+    ServerFrameKind.CHECKPOINT_RECORDED: checkpoint_recorded_frame_from_dict,
+    ServerFrameKind.CHECKPOINT_REFUSED: checkpoint_refused_frame_from_dict,
     ServerFrameKind.PROTOCOL_ERROR: protocol_error_frame_from_dict,
 }
 

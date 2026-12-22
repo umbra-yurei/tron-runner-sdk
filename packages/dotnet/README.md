@@ -48,8 +48,8 @@ await runner.StopAsync(); // finish in-flight work, report it, then close
   the report, so a restarted process can still report with `ReportPendingAsync`. A secret directory that does not
   exist is created 0700; an existing one that group or others can access is refused with
   `InsecureSecretDirectoryException` (the SDK never changes permissions on a directory it did not create).
-- Typed refusals: `AcceptRefusedException`, `ReportRejectedException`, `ConnectFailedException`,
-  `ProtocolViolationException`.
+- Typed refusals: `AcceptRefusedException`, `ReportRejectedException`, `CheckpointRefusedException`,
+  `ConnectFailedException`, `ProtocolViolationException`.
 - Connection state: `IsConnected` is `true` while a session is announced and `false` before `ConnectAsync`
   completes, while reconnecting and once stopped. `SessionLost` (with the session id) is raised when an announced
   session drops, before the reconnect that ends in the next `SessionStarted`; stopping or disposing raises nothing.
@@ -58,9 +58,42 @@ Routing: register one handler per key with `Handle(key, handler)`; each `work` f
 dispatched for (`HandlerKey`) and the SDK runs that handler. A delivery whose key has no registered handler is not
 accepted and raises `UnknownHandlerException` (with `DeliveryId` and `HandlerKey`) through `Faulted`.
 
+## Attempts and run state
+
+`delivery.Attempt` is 1 for a run's first attempt and 2 for its first retry. `delivery.State` is the string an earlier
+attempt last recorded for the run, on any runner, or `null`. Record a new one while the handler runs:
+
+```csharp
+runner.Handle("import-orders", async (delivery, cancellationToken) =>
+{
+    var page = delivery.State is { } last ? int.Parse(last, CultureInfo.InvariantCulture) + 1 : 1;
+    while (await ImportPageAsync(page, cancellationToken))
+    {
+        await runner.CheckpointAsync(delivery.DeliveryId, page.ToString(CultureInfo.InvariantCulture), cancellationToken);
+        page++;
+    }
+
+    return Outcome.Ok($"imported {page} pages");
+});
+```
+
+`CheckpointAsync` returns once Tron has stored the state, and each checkpoint replaces the previous one. If the connection
+drops before the answer, it is sent again on the next connection. `Outcome.Ok(...).WithState(state)` records a final state
+together with the result.
+
+- Only the accepted delivery of a job that delivers to one runner has run state.
+- Tron takes at most 32 KiB by default, and stores the string as given.
+- Never put secrets in it: Tron shows it to the job's owner.
+
+A refusal is a `CheckpointRefusedException` with a typed `Reason` (`TooLarge`, `NotSingleRunner`, `Superseded`, …). The run
+keeps its previous state, the connection stays up and the delivery can still report. `Superseded` means the run moved on to
+another attempt or finished: stop the work. A refused final state never loses the result; `ReportReceipt.StateRefused` says
+why. Against a Tron that predates run state, `Attempt` is 1, `State` is `null`, `CheckpointAsync` throws
+`RunStateNotSupportedException`, and a report with a final state is recorded without it (`ReportReceipt.StateNotSupported`).
+
 ## Declaring a job beside its handler
 
-Pass a `JobDeclaration` as the third argument of `Handle` to also declare the scheduled job that runs the handler. The
+Pass a `JobDeclaration` as the third argument of `Handle` to also declare the job that runs the handler. The
 runner sends the declarations in its announcement on every connection, and Tron creates the job (or brings it back in
 line with the declaration) as a job managed by code: its declared fields are locked in Tron's UI.
 
@@ -101,6 +134,21 @@ differently. Each answer is logged through the `ILogger` in `RunnerClientOptions
 the runner: its handler and every other handler and declaration keep working. A newer Tron may answer with a status or
 refusal reason this SDK does not know; it arrives as `Status.Unknown` or `JobDeclarationRefusalEnum.Unknown`, is logged
 at `Warning`, and never fails the connection.
+
+### Manual-only jobs
+
+Set `Manual = true` instead of `Cron` to declare a job that has no schedule and runs only when triggered, from Tron's UI
+or API:
+
+```csharp
+runner.Handle("rebuild-search-index", RebuildAsync, new JobDeclaration { Manual = true });
+```
+
+A declaration sets exactly one of `Cron` and `Manual`; neither or both throws `ArgumentException` from `Handle`. A
+manual declaration needs a Tron that takes them (v0.1.31 or later). To an older Tron the runner announces its other
+declarations without the manual ones, logs each manual one at `Warning` as `declared job <name> refused: manual
+declarations not supported by this server`, and raises it through `JobDeclared` as `Refused` with no reason; its handler
+is still served. A cron declaration is sent exactly as before, so its job is unchanged.
 
 Against a Tron that does not take declarations, the runner announces its handlers without them, logs
 `declarations not supported by this server` once at `Warning`, and serves every handler as usual.

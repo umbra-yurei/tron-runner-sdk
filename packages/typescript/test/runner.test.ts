@@ -13,6 +13,7 @@ import {
   FileSecretStore,
   ok,
   PROTOCOL_VERSION,
+  InvalidFrameError,
   ReportRejectedError,
   Runner,
   SDK_VERSION,
@@ -25,6 +26,7 @@ import {
   type AnnounceFrame,
   type ReportFrame,
   type RunnerFrameKind,
+  type WorkFrame,
 } from "../src/generated/protocol.ts";
 import { RUNNER_CHANNEL_ADDRESS } from "../src/generated/protocol-version.ts";
 
@@ -37,6 +39,7 @@ const frameDecoders = {
   announce: Convert.toAnnounceFrame,
   accept: Convert.toAcceptFrame,
   report: Convert.toReportFrame,
+  checkpoint: Convert.toCheckpointFrame,
 } satisfies Record<RunnerFrameKind, (json: string) => unknown>;
 
 /** A Tron stand-in: speaks the generated frames, records what the runner sends. */
@@ -75,7 +78,7 @@ class FakeTron {
     return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }
 
-  push(socket: ServerSocket, handlerKey = "backup", deliveryId = DELIVERY_ID): void {
+  push(socket: ServerSocket, handlerKey = "backup", deliveryId = DELIVERY_ID, runState: Pick<WorkFrame, "attempt" | "state"> = {}): void {
     socket.send(
       Convert.workFrameToJson({
         type: "work",
@@ -86,6 +89,7 @@ class FakeTron {
         handler_key: handlerKey,
         scheduled_for: "2026-01-02T03:04:05Z",
         accept_deadline: "2026-01-02T03:04:35Z",
+        ...runState,
       }),
     );
   }
@@ -227,6 +231,27 @@ describe("Runner", () => {
     assert.ok(rejection instanceof ReportRejectedError);
     assert.equal(rejection.reason, "wrong_secret");
     assert.deepEqual(await new FileSecretStore(join(directory, "rejected")).pending(), [DELIVERY_ID], "a rejected report keeps the secret");
+  });
+
+  // What a Tron with run state may send an SDK without it.
+  test("serves a retry's work frame carrying attempt and state, and surfaces an answer to a checkpoint it never sent", async () => {
+    const sdk = runner(join(directory, "run-state")).handle("backup", () => ok("resumed"));
+    const errors: unknown[] = [];
+    sdk.on("error", (error) => errors.push(error));
+    const recorded = new Promise((resolve) => sdk.on("reportRecorded", resolve));
+    const before = tron.announcements.length;
+    await sdk.start();
+    const socket = await tron.connected(before + 1);
+    socket.send(Convert.checkpointRecordedFrameToJson({ type: "checkpoint_recorded", delivery_id: DELIVERY_ID }));
+    socket.send(Convert.checkpointRefusedFrameToJson({ type: "checkpoint_refused", delivery_id: DELIVERY_ID, reason: "superseded" }));
+    tron.push(socket, "backup", DELIVERY_ID, { attempt: 2, state: "page 4 of 9" });
+    await recorded;
+    await sdk.stop();
+    assert.equal(tron.reports.at(-1)?.outcome.ok, "resumed");
+    assert.equal(tron.reports.at(-1)?.state, undefined);
+    assert.equal(errors.length, 2);
+    assert.ok(errors.every((error) => error instanceof InvalidFrameError));
+    assert.equal(tron.announcements.length, before + 1, "the connection survived");
   });
 
   test("reconnects with a fresh authenticate and announce after the connection drops", async () => {

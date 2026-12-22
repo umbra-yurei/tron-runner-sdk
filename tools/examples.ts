@@ -5,6 +5,7 @@
 // ARE the documentation snippet, so a snippet that stops compiling or stops working fails that SDK's tests.
 // This tool extracts them and emits everything that displays them:
 //   docs/runner-examples.ts       the typed data the Tron Runners page renders (vendored into Tron as-is)
+//   packages/dotnet/hosting/README.md  the hosting example, from hosting-tests/ReadmeExampleTests.cs
 //   <package>/README.md           the example block between the `tron-runner-example` markers
 //   --book-dir <cruma-main-web>   the generated sections of the public Tron book's Runners chapter and, once the
 //                                 book has it, its "Define jobs in code" chapter
@@ -443,6 +444,9 @@ const fenced = (fence: string, body: string): string => `\`\`\`${fence}\n${body.
 
 const READMEMARKER = { start: "<!-- tron-runner-example:start -->", end: "<!-- tron-runner-example:end -->" };
 const BOOKMARKER = { start: "<!-- tron-runner-examples:start -->", end: "<!-- tron-runner-examples:end -->" };
+const HOSTINGMARKER = { start: "<!-- tron-hosting-example:start -->", end: "<!-- tron-hosting-example:end -->" };
+const HOSTINGREADME = "packages/dotnet/hosting/README.md";
+const HOSTINGTESTFILE = "packages/dotnet/hosting-tests/ReadmeExampleTests.cs";
 const DECLARATIONREADMEMARKER = { start: "<!-- declaration-example:start -->", end: "<!-- declaration-example:end -->" };
 const DECLARATIONBOOKMARKER = { start: "<!-- tron-declaration-examples:start -->", end: "<!-- tron-declaration-examples:end -->" };
 
@@ -523,6 +527,11 @@ if (args.includes("--check-registries")) {
       between(read(language.readme), READMEMARKER, fenced(example.fence, example.snippet), language.readme),
     );
   }
+  // The .NET hosting package's README example is the marked regions of a test that runs it against a mock Tron.
+  outputs.set(
+    HOSTINGREADME,
+    between(read(HOSTINGREADME), HOSTINGMARKER, fenced("csharp", extractSnippet(read(HOSTINGTESTFILE), "//", HOSTINGTESTFILE)), HOSTINGREADME),
+  );
   const tronDir = option("--tron-dir");
   if (tronDir) outputs.set(join(resolve(root, tronDir), "frontend/src/runnerSdkExamples.ts"), outputs.get("docs/runner-examples.ts")!);
   const bookDir = option("--book-dir");

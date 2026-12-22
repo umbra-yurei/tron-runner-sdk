@@ -92,13 +92,20 @@ internal sealed class TronRunnerOptionsValidator : IValidateOptions<TronRunnerOp
         {
             failures.AddRange(job.Problems(services));
             failures.AddRange(job.Attribute.Problems());
-            if (job.EffectiveCron(options) is not { } cron)
+            var configured = job.OverrideFrom(options);
+            if (configured?.Manual is true && !string.IsNullOrWhiteSpace(configured.Cron))
             {
-                failures.Add($"job '{job.Name}' has no cron: set Cron on its [TronJob] or {JobKey(path, job.Name, nameof(TronJobOverride.Cron))}");
+                failures.Add(
+                    $"job '{job.Name}': {JobKey(path, job.Name, nameof(TronJobOverride.Cron))} and {JobKey(path, job.Name, nameof(TronJobOverride.Manual))}=true are both set; set one");
             }
-            else if (!TronCronGrammar.IsValid(cron))
+            else if (job.EffectiveSchedule(options) is not { } schedule)
             {
-                var source = cron == job.OverrideFrom(options)?.Cron ? JobKey(path, job.Name, nameof(TronJobOverride.Cron)) : "[TronJob] Cron";
+                failures.Add(
+                    $"job '{job.Name}' has no schedule: set Cron or Manual = true on its [TronJob], or {JobKey(path, job.Name, nameof(TronJobOverride.Cron))} or {JobKey(path, job.Name, nameof(TronJobOverride.Manual))}=true");
+            }
+            else if (schedule.CronExpression is { } cron && !TronCronGrammar.IsValid(cron))
+            {
+                var source = cron == configured?.Cron ? JobKey(path, job.Name, nameof(TronJobOverride.Cron)) : "[TronJob] Cron";
                 failures.Add($"job '{job.Name}': {source} '{cron}' is not a cron expression Tron accepts (six fields, seconds first, and an optional year)");
             }
 

@@ -3,13 +3,14 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Threading.Channels;
 using Cruma.Tron.Runner.Generated;
+using Xunit;
 
 namespace Cruma.Tron.Runner.Hosting.Tests;
 
 /// <summary>
 /// A scripted Tron on a loopback port, speaking the generated protocol frames like the base SDK's tests do. Each
-/// runner connection is authenticated and its announcement answered (every declaration <c>Applied</c>); the test then
-/// drives the session.
+/// runner connection is authenticated and its announcement answered (every declaration <c>Applied</c> unless
+/// <see cref="Declare"/> says otherwise); the test then drives the session.
 /// </summary>
 internal sealed class MockTron : IAsyncDisposable
 {
@@ -31,6 +32,9 @@ internal sealed class MockTron : IAsyncDisposable
     }
 
     public Uri Url { get; }
+
+    /// <summary>Tron's answer to each declaration on the next handshakes; <see langword="null"/> applies every one.</summary>
+    public Func<Generated.JobDeclaration, JobDeclarationOutcome>? Declare { get; set; }
 
     /// <summary>How many WebSocket connections a runner opened.</summary>
     public int Connections => Volatile.Read(ref connections);
@@ -86,8 +90,8 @@ internal sealed class MockTron : IAsyncDisposable
                     await beforeHandshake();
                 }
 
-                var session = new MockSession(socket);
-                await session.HandshakeAsync();
+                var session = new MockSession(socket, context);
+                await session.HandshakeAsync(Declare);
                 await sessions.Writer.WriteAsync(session);
             });
         }
@@ -98,13 +102,18 @@ internal sealed class MockTron : IAsyncDisposable
 internal sealed class MockSession
 {
     private readonly WebSocket socket;
+    private readonly HttpListenerContext context;
 
-    public MockSession(WebSocket socket) => this.socket = socket;
+    public MockSession(WebSocket socket, HttpListenerContext context)
+    {
+        this.socket = socket;
+        this.context = context;
+    }
 
     /// <summary>The runner's announcement on this connection.</summary>
     public RunnerAnnouncement Announcement { get; private set; } = null!;
 
-    internal async Task HandshakeAsync()
+    internal async Task HandshakeAsync(Func<Generated.JobDeclaration, JobDeclarationOutcome>? declare)
     {
         AuthenticateFrame.FromJson(await ReadAsync());
         await WriteAsync(new AuthenticatedFrame { Type = AuthenticatedFrameType.Authenticated, SessionId = Guid.NewGuid() }.ToJson());
@@ -116,14 +125,21 @@ internal sealed class MockSession
                 .Select(job => new JobDeclarationResult
                 {
                     Name = job.Name,
-                    Outcome = new JobDeclarationOutcome { Status = Status.Applied, JobId = Guid.NewGuid() },
+                    Outcome = declare?.Invoke(job) ?? new JobDeclarationOutcome { Status = Status.Applied, JobId = Guid.NewGuid() },
                 })
                 .ToList(),
         }.ToJson());
     }
 
     /// <summary>Pushes work for <paramref name="handlerKey"/>.</summary>
-    public Task SendWorkAsync(Guid deliveryId, string handlerKey, Guid runId, Guid jobId, DateTimeOffset scheduledFor) =>
+    public Task SendWorkAsync(
+        Guid deliveryId,
+        string handlerKey,
+        Guid runId,
+        Guid jobId,
+        DateTimeOffset scheduledFor,
+        long? attempt = null,
+        string? state = null) =>
         WriteAsync(new WorkFrame
         {
             Type = WorkFrameType.Work,
@@ -132,6 +148,8 @@ internal sealed class MockSession
             HandlerKey = handlerKey,
             JobName = handlerKey,
             RunId = runId,
+            Attempt = attempt,
+            State = state,
             ScheduledFor = scheduledFor.UtcDateTime.ToString("O"),
             AcceptDeadline = DateTime.UtcNow.AddSeconds(30).ToString("O"),
         }.ToJson());
@@ -148,13 +166,47 @@ internal sealed class MockSession
         await WriteAsync(new AcceptedFrame { Type = AcceptedFrameType.Accepted, DeliveryId = deliveryId, Secret = SecretFor(deliveryId) }.ToJson());
     }
 
-    /// <summary>Reads the next report and records it, as late when <paramref name="late"/> is set.</summary>
-    public async Task<ReportFrame> ReceiveReportAsync(bool late = false)
+    /// <summary>Pushes work for <paramref name="handlerKey"/> and answers its accept; returns the delivery's id.</summary>
+    public async Task<Guid> StartRunAsync(string handlerKey, long? attempt = null, string? state = null)
     {
-        var report = ReportFrame.FromJson(await ReadAsync());
-        await WriteAsync(new ReportRecordedFrame { Type = ReportRecordedEventType.ReportRecorded, DeliveryId = report.DeliveryId, Late = late }.ToJson());
+        var deliveryId = Guid.NewGuid();
+        await SendWorkAsync(deliveryId, handlerKey, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, attempt, state);
+        await AcceptAsync(deliveryId);
+        return deliveryId;
+    }
+
+    /// <summary>Reads the next report and records it, as late when <paramref name="late"/> is set.</summary>
+    public async Task<ReportFrame> ReceiveReportAsync(bool late = false, CheckpointRefusalEnum? stateRefused = null)
+    {
+        var report = await ReadReportAsync();
+        await WriteAsync(new ReportRecordedFrame { Type = ReportRecordedEventType.ReportRecorded, DeliveryId = report.DeliveryId, Late = late, StateRefused = stateRefused }.ToJson());
         return report;
     }
+
+    /// <summary>Reads the next report without answering it.</summary>
+    public async Task<ReportFrame> ReadReportAsync()
+    {
+        var json = await ReadAsync();
+        Assert.Equal(RunnerFrameKindEnum.Report, RunnerFrameTag.FromJson(json).Type);
+        return ReportFrame.FromJson(json);
+    }
+
+    /// <summary>Reads the next checkpoint, which must be the runner's next frame, without answering it.</summary>
+    public async Task<CheckpointFrame> ReadCheckpointAsync()
+    {
+        var json = await ReadAsync();
+        Assert.Equal(RunnerFrameKindEnum.Checkpoint, RunnerFrameTag.FromJson(json).Type);
+        return CheckpointFrame.FromJson(json);
+    }
+
+    /// <summary>Answers a checkpoint: recorded, or refused with <paramref name="refusal"/>.</summary>
+    public Task AnswerCheckpointAsync(Guid deliveryId, CheckpointRefusalEnum? refusal = null) => WriteAsync(refusal is { } reason
+        ? new CheckpointRefusedFrame { Type = CheckpointRefusedEventType.CheckpointRefused, DeliveryId = deliveryId, Reason = reason }.ToJson()
+        : new CheckpointRecordedFrame { Type = CheckpointRecordedEventType.CheckpointRecorded, DeliveryId = deliveryId }.ToJson());
+
+    /// <summary>Answers as a Tron that cannot decode the runner's last frame does; the connection stays open.</summary>
+    public Task AnswerMalformedAsync() =>
+        WriteAsync(new ProtocolErrorFrame { Type = ProtocolErrorFrameType.ProtocolError, Reason = ProtocolViolationEnum.MalformedMessage }.ToJson());
 
     /// <summary>A whole delivery: work, accept, report. Returns the report.</summary>
     public async Task<ReportFrame> RunAsync(string handlerKey, Guid? runId = null)
@@ -164,6 +216,9 @@ internal sealed class MockSession
         await AcceptAsync(deliveryId);
         return await ReceiveReportAsync();
     }
+
+    /// <summary>Drops the connection without a close handshake, as a Tron that went away does.</summary>
+    public void Drop() => context.Response.Abort();
 
     public static string SecretFor(Guid deliveryId) => "secret-" + deliveryId;
 

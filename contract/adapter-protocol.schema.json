@@ -147,6 +147,31 @@
       },
       "additionalProperties": false
     },
+    "CheckpointCommand": {
+      "type": "object",
+      "description": "Record `state` as the run state of a delivery this or an earlier process accepted, through the SDK's checkpoint call and the secret its store holds for the delivery. Answered by `checkpoint_recorded`, `checkpoint_refused` or `error`. Only sent to adapters registered with the `run_state` capability.",
+      "required": [
+        "type",
+        "delivery_id",
+        "state"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "checkpoint"
+          ]
+        },
+        "delivery_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "ListPendingCommand": {
       "type": "object",
       "description": "List the accepted-but-unreported deliveries the SDK's store holds. Answered by `pending`.",
@@ -185,6 +210,7 @@
       "enum": [
         "start",
         "report_pending",
+        "checkpoint",
         "list_pending",
         "stop"
       ]
@@ -298,6 +324,14 @@
         },
         "job_name": {
           "type": "string"
+        },
+        "attempt": {
+          "$ref": "#/definitions/DeliveryAttempt",
+          "description": "Which attempt of the run the SDK says this delivery is, 1 when Tron named none. Always written by an adapter that declares the `run_state` capability, omitted by the rest."
+        },
+        "state": {
+          "type": "string",
+          "description": "The run state the SDK gives the handler, exactly as last recorded. Omitted when the run has none, and by adapters that do not declare the `run_state` capability."
         }
       },
       "additionalProperties": false
@@ -423,6 +457,52 @@
       },
       "additionalProperties": false
     },
+    "CheckpointRecordedEvent": {
+      "type": "object",
+      "description": "The SDK's checkpoint call succeeded: Tron stored the state.",
+      "required": [
+        "type",
+        "delivery_id"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "checkpoint_recorded"
+          ]
+        },
+        "delivery_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CheckpointRefusedEvent": {
+      "type": "object",
+      "description": "The SDK's checkpoint call failed with a typed checkpoint-refused error.",
+      "required": [
+        "type",
+        "delivery_id",
+        "reason"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "checkpoint_refused"
+          ]
+        },
+        "delivery_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reason": {
+          "$ref": "#/definitions/CheckpointRefusal"
+        }
+      },
+      "additionalProperties": false
+    },
     "PendingEvent": {
       "type": "object",
       "description": "The accepted-but-unreported deliveries in the SDK's secret store.",
@@ -496,6 +576,8 @@
         "unknown_handler",
         "report_recorded",
         "report_rejected",
+        "checkpoint_recorded",
+        "checkpoint_refused",
         "pending",
         "stopped",
         "error"
@@ -529,9 +611,11 @@
     },
     "AdapterCapability": {
       "type": "string",
-      "description": "An optional SDK feature an adapter declares it supports. Scenarios that need a capability run only for adapters that declare it and are reported as skipped by capability for the rest. `declarations`: the SDK takes a job declaration beside a handler and announces it in `announce.jobs` (`HandlerScript.declaration`).",
+      "description": "An optional SDK feature an adapter declares it supports. Scenarios that need a capability run only for adapters that declare it and are reported as skipped by capability for the rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the SDK can announce a declaration with `manual: true` and no cron expression. `run_state`: the SDK gives a handler the run's attempt number and last recorded state, and lets it checkpoint a new state while the delivery runs.",
       "enum": [
-        "declarations"
+        "declarations",
+        "manual_declarations",
+        "run_state"
       ]
     },
     "AdapterRegistration": {

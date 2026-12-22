@@ -49,6 +49,7 @@ from tron_runner.generated import protocol  # noqa: E402
 COMMAND_DECODERS = {
     protocol.AdapterCommandKind.START: protocol.start_command_from_dict,
     protocol.AdapterCommandKind.REPORT_PENDING: protocol.report_pending_command_from_dict,
+    protocol.AdapterCommandKind.CHECKPOINT: protocol.checkpoint_command_from_dict,
     protocol.AdapterCommandKind.LIST_PENDING: protocol.list_pending_command_from_dict,
     protocol.AdapterCommandKind.STOP: protocol.stop_command_from_dict,
 }
@@ -156,6 +157,8 @@ def delivery_mode(wire: protocol.DeliveryModeClass) -> DeliveryMode:
 
 def declaration(wire: protocol.JobDeclaration) -> JobDeclaration:
     """The harness's wire declaration, rebuilt through the SDK's public `JobDeclaration`."""
+    if wire.cron is None:
+        raise ValueError("this SDK adapter does not expose manual declarations")
     retry = wire.retry_policy
     return JobDeclaration(
         name=wire.name,
@@ -258,6 +261,8 @@ async def main() -> None:
                     )
             elif isinstance(command, protocol.ReportPendingCommand):
                 await require(runner).report_pending(command.delivery_id, outcome_of(command.outcome))
+            elif isinstance(command, protocol.CheckpointCommand):
+                raise RuntimeError("this SDK adapter does not expose run state")
             elif isinstance(command, protocol.ListPendingCommand):
                 emit(protocol.PendingEvent(delivery_ids=await require(runner).pending(), type=protocol.PendingEventType.PENDING))
             elif isinstance(command, protocol.StopCommand):

@@ -117,6 +117,23 @@ const samples: Sample[] = [
     normalise: (json) => Convert.workFrameToJson(Convert.toWorkFrame(json)),
   },
   {
+    // A retry: Tron names the attempt and hands over the run's last recorded state. The sample above has neither.
+    file: "WorkFrame.retry.json",
+    json: Convert.workFrameToJson({
+      type: "work",
+      delivery_id: ids.delivery,
+      run_id: ids.run,
+      job_id: ids.job,
+      job_name: "nightly backup",
+      handler_key: "backup",
+      scheduled_for: "2026-01-02T03:04:05Z",
+      accept_deadline: "2026-01-02T03:04:35Z",
+      attempt: 2,
+      state: "page 4 of 9",
+    }),
+    normalise: (json) => Convert.workFrameToJson(Convert.toWorkFrame(json)),
+  },
+  {
     file: "ReportFrame.ok.json",
     json: Convert.reportFrameToJson({ type: "report", delivery_id: ids.delivery, secret: "s3cret", outcome: { ok: "all good" } }),
     normalise: (json) => Convert.reportFrameToJson(Convert.toReportFrame(json)),

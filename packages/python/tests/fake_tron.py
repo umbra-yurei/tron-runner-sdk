@@ -12,13 +12,14 @@ from websockets.asyncio.server import ServerConnection, serve
 from tron_runner.generated import protocol
 
 
-RunnerFrame = protocol.AuthenticateFrame | protocol.AnnounceFrame | protocol.AcceptFrame | protocol.ReportFrame
+RunnerFrame = protocol.AuthenticateFrame | protocol.AnnounceFrame | protocol.AcceptFrame | protocol.ReportFrame | protocol.CheckpointFrame
 
 _RUNNER_DECODERS: dict[protocol.RunnerFrameKind, Callable[[Any], RunnerFrame]] = {
     protocol.RunnerFrameKind.AUTHENTICATE: protocol.authenticate_frame_from_dict,
     protocol.RunnerFrameKind.ANNOUNCE: protocol.announce_frame_from_dict,
     protocol.RunnerFrameKind.ACCEPT: protocol.accept_frame_from_dict,
     protocol.RunnerFrameKind.REPORT: protocol.report_frame_from_dict,
+    protocol.RunnerFrameKind.CHECKPOINT: protocol.checkpoint_frame_from_dict,
 }
 assert set(_RUNNER_DECODERS) == set(protocol.RunnerFrameKind)
 
@@ -32,7 +33,14 @@ def frame(document: Any) -> str:
     return json.dumps(document.to_dict())
 
 
-def work(delivery_id: UUID, *, scheduled_for: str = "2030-01-01T00:00:00Z", handler_key: str = "backup") -> str:
+def work(
+    delivery_id: UUID,
+    *,
+    scheduled_for: str = "2030-01-01T00:00:00Z",
+    handler_key: str = "backup",
+    attempt: int | None = None,
+    state: str | None = None,
+) -> str:
     return frame(
         protocol.WorkFrame(
             accept_deadline="2030-01-01T00:00:30.123456789Z",
@@ -43,6 +51,8 @@ def work(delivery_id: UUID, *, scheduled_for: str = "2030-01-01T00:00:00Z", hand
             run_id=uuid4(),
             scheduled_for=scheduled_for,
             type=protocol.WorkFrameType.WORK,
+            attempt=attempt,
+            state=state,
         )
     )
 
@@ -126,6 +136,16 @@ def report_recorded(delivery_id: UUID, late: bool = False) -> str:
 
 def report_rejected(delivery_id: UUID, reason: protocol.ReportRejection) -> str:
     return frame(protocol.ReportRejectedFrame(delivery_id=delivery_id, reason=reason, type=protocol.ReportRejectedEventType.REPORT_REJECTED))
+
+
+def checkpoint_recorded(delivery_id: UUID) -> str:
+    return frame(protocol.CheckpointRecordedFrame(delivery_id=delivery_id, type=protocol.CheckpointRecordedEventType.CHECKPOINT_RECORDED))
+
+
+def checkpoint_refused(delivery_id: UUID, reason: protocol.CheckpointRefusal) -> str:
+    return frame(
+        protocol.CheckpointRefusedFrame(delivery_id=delivery_id, reason=reason, type=protocol.CheckpointRefusedEventType.CHECKPOINT_REFUSED)
+    )
 
 
 def announced(jobs: list[protocol.JobDeclarationResult] | None = None) -> str:

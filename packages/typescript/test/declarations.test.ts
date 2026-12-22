@@ -30,6 +30,7 @@ const frameDecoders = {
   announce: Convert.toAnnounceFrame,
   accept: Convert.toAcceptFrame,
   report: Convert.toReportFrame,
+  checkpoint: Convert.toCheckpointFrame,
 } satisfies Record<RunnerFrameKind, (json: string) => unknown>;
 
 /**

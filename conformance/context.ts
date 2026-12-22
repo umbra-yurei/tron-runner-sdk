@@ -26,7 +26,7 @@ export function handler(key: string, outcome: HandlerOutcomeKind, message: strin
   return { handler_key: key, outcome, message, delay_ms: delayMs };
 }
 
-/** `script` with a job declaration beside it. Only a scenario that requires the `declarations` capability may use it. */
+/** `script` with a job declaration beside it. The scenario must require the matching declaration capability. */
 export function declared(script: HandlerScript, declaration: JobDeclaration): HandlerScript {
   return { ...script, declaration };
 }
@@ -82,8 +82,11 @@ export class ScenarioContext {
 
   /** Spawns an adapter and sends `start`; returns it after its `ready` event. */
   async launch(options: StartOptions): Promise<AdapterProcess> {
-    if (options.handlers.some((script) => script.declaration !== undefined) && !this.supports("declarations")) {
-      throw new Error(`a scenario gave a declaration to ${this.spec.name}, which does not declare the \`declarations\` capability; the scenario must require it`);
+    const requiredDeclarationCapability = options.handlers.some((script) => script.declaration?.manual === true) ? "manual_declarations" : "declarations";
+    if (options.handlers.some((script) => script.declaration !== undefined) && !this.supports(requiredDeclarationCapability)) {
+      throw new Error(
+        `a scenario gave a declaration to ${this.spec.name}, which does not declare the \`${requiredDeclarationCapability}\` capability; the scenario must require it`,
+      );
     }
     const adapter = new AdapterProcess(this.spec, this.repoRoot);
     this.adapters.push(adapter);

@@ -54,13 +54,32 @@ override, else the attribute's) is checked against Tron's cron grammar at startu
 fails startup with an `OptionsValidationException`. `Tron:Enabled=false` turns the runner off without code changes. A
 runnable ASP.NET Core sample is in `examples/dotnet/aspnetcore-worker/`.
 
+.NET declares manual-only jobs, which have no schedule and run only when triggered: `new JobDeclaration { Manual = true }`
+instead of `Cron` (`Cron` is no longer `required`; a declaration with neither or both throws `ArgumentException` from
+`Handle`), `[TronJob("name", Manual = true)]`, and `app.MapTronJob(name, TronSchedule.Manual, delegate)` beside
+`TronSchedule.Cron(expression)`. Manual is never implied: a hosted job with neither a cron nor `Manual` fails startup
+validation. `Tron:Jobs:<name>:Cron` turns a manual job into a scheduled one per deployment and
+`Tron:Jobs:<name>:Manual=true` does the reverse. A cron declaration is sent byte for byte as before, so its job and
+declaration hash are unchanged. A manual declaration needs a Tron that takes them (v0.1.31 or later). To an older Tron
+the runner announces its cron declarations without the manual ones and reports each manual one as refused (logged,
+raised through `JobDeclared`, seen by the health check); every handler is still served.
+
+.NET handlers see which attempt of the run they are and can keep a small state that survives retries on any runner.
+`Delivery` gains `Attempt` and `State`, `RunnerClient.CheckpointAsync(deliveryId, state)` returns once Tron has stored the
+new state, and `Outcome.WithState(state)` sends a final one with the report. In a hosted job they are `context.Attempt` and the
+typed `context.State.GetAsync<T>()` / `SetAsync<T>(value)`, with `JsonTypeInfo<T>` overloads for trimming and native AOT, and
+`TronJobInvoker` can seed both to test a resume. A refused state is a `CheckpointRefusedException` with the typed reason and
+costs neither the connection nor the result. All of it is additive: `Delivery`'s and `ReportReceipt`'s constructors are
+unchanged. Run state needs Tron v0.1.34 or later; against an older one `Attempt` is 1, `State` is `null`, a checkpoint throws
+`RunStateNotSupportedException` and a final state is dropped while the result is recorded.
+
 `Cruma.Tron.Runner` also gains connection state, for health checks: `RunnerClient.IsConnected` is `true` while a
 session is announced and `false` while reconnecting, and `RunnerClient.SessionLost` is raised with the session id when
 an announced session drops, before the runner reconnects. Stopping or disposing the runner raises no `SessionLost`.
 Both are additive; existing callers see no change.
 
 The runner protocol stays v1 and the AsyncAPI document 0.1.0. Every adapter passes the declaration conformance cases;
-the release gate ran against Tron main at `1851ba6`, the Tron the next production release ships.
+the release gate ran against Tron v0.1.35 at `0595d8c`, a release that takes manual declarations (v0.1.31 or later).
 
 ## 0.2.0
 

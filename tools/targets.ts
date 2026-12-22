@@ -33,7 +33,7 @@ export interface Target {
 const OPEN_ENUMS = ["Status", "JobDeclarationRefusal"] as const;
 
 function replaceOnce(source: string, pattern: RegExp, replacement: string, what: string): string {
-  if (!pattern.test(source)) throw new Error(`open-enum post-processing: ${what} not found in the generated bindings`);
+  if (!pattern.test(source)) throw new Error(`post-processing: ${what} not found in the generated bindings`);
   return source.replace(pattern, replacement);
 }
 
@@ -118,6 +118,17 @@ function openDotnetEnums(source: string): string {
   }, source);
 }
 
+// Go constants share one package scope, so quicktype prefixes a constant's name once a second enum has the same value.
+// `CheckpointRefusal` did that to `WrongSecret`, which callers compare `ReportRejectedError.Reason` with: keep the name.
+function keepGoConstantNames(source: string): string {
+  return replaceOnce(
+    source,
+    /^(\tReportRejectionWrongSecret +ReportRejection = "wrong_secret"\n\)\n)/m,
+    "$1\n// WrongSecret is ReportRejectionWrongSecret under the name earlier releases gave it.\nconst WrongSecret = ReportRejectionWrongSecret\n",
+    "Go constant ReportRejectionWrongSecret",
+  );
+}
+
 export const targets: Target[] = [
   {
     language: "rust",
@@ -188,7 +199,7 @@ export const targets: Target[] = [
     versionFile: "protocol_version.go",
     comment: "//",
     // Same wire rule as Rust: an absent optional (a pointer field) is omitted, never written as null.
-    postProcess: (source) => source.replace(/^(\s+\w+\s+\*[\w.]+\s+`json:"\w+)"`/gm, '$1,omitempty"`'),
+    postProcess: (source) => keepGoConstantNames(source.replace(/^(\s+\w+\s+\*[\w.]+\s+`json:"\w+)"`/gm, '$1,omitempty"`')),
     versionSource: ({ protocol, document, channel }) =>
       `package generated\n\n// ProtocolVersion is the runner protocol version this package speaks.\nconst ProtocolVersion = ${JSON.stringify(protocol)}\n\n// ProtocolDocumentVersion is the AsyncAPI document version the bindings were generated from.\nconst ProtocolDocumentVersion = ${JSON.stringify(document)}\n\n// RunnerChannelAddress is the path of the runner WebSocket, relative to Tron's base URL.\nconst RunnerChannelAddress = ${JSON.stringify(channel)}\n`,
   },

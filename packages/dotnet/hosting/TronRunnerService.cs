@@ -31,6 +31,8 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
     private readonly ILoggerFactory loggerFactory;
     private readonly ILogger logger;
     private readonly TronRunInstruments instruments;
+    private readonly TronRunnerHealth health;
+    private readonly IHostApplicationLifetime? lifetime;
     private readonly CancellationTokenSource stopping = new();
     private readonly object gate = new();
     private Task? background;
@@ -45,7 +47,9 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         ILoggerFactory loggerFactory,
         TronRunnerConfigurationPath path,
         IServiceProviderIsService services,
-        IMeterFactory? meterFactory = null)
+        TronRunnerHealth health,
+        IMeterFactory? meterFactory = null,
+        IHostApplicationLifetime? lifetime = null)
     {
         this.options = options.Value;
         registry = jobs;
@@ -56,6 +60,8 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         this.loggerFactory = loggerFactory;
         logger = loggerFactory.CreateLogger<TronRunnerService>();
         instruments = new TronRunInstruments(meterFactory);
+        this.health = health;
+        this.lifetime = lifetime;
     }
 
     /// <summary>The first wait before retrying an unreachable Tron; it doubles up to <see cref="MaxConnectRetryDelay"/>.</summary>
@@ -85,6 +91,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         await stopping.CancelAsync().ConfigureAwait(false);
+        health.NotConnected(TronRunnerHealth.StoppedReason);
         if (background is not null)
         {
             try
@@ -156,6 +163,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
             if (jobs.Count == 0)
             {
                 logger.LogWarning("Tron runner is enabled but no job is registered; it does not connect");
+                health.NotConnected(TronRunnerHealth.NoJobsReason);
                 return;
             }
 
@@ -173,6 +181,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         catch (Exception ex)
         {
             logger.LogError(ex, "Tron runner failed to start; the app keeps running without it");
+            health.NotConnected($"the runner failed to start: {ex.Message}");
         }
     }
 
@@ -190,6 +199,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
             {
                 await candidate.DisposeAsync().ConfigureAwait(false);
                 logger.LogWarning(ex, "Tron at {Url} is unreachable; retrying in {Delay}", options.Url, delay);
+                health.NotConnected($"Tron at {options.Url} is unreachable; retrying");
                 await Task.Delay(delay, token).ConfigureAwait(false);
                 delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MaxConnectRetryDelay.Ticks));
                 continue;
@@ -198,6 +208,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
             {
                 await candidate.DisposeAsync().ConfigureAwait(false);
                 logger.LogError(ex, "Tron refused this runner ({Reason}); it does not retry until the app restarts", ex.Reason);
+                health.NotConnected($"Tron refused this runner ({ex.Reason}); it does not retry until the app restarts");
                 return null;
             }
             catch
@@ -258,7 +269,7 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
         var jobLogger = loggerFactory.CreateLogger(RunnerLogCategory);
         foreach (var job in jobs)
         {
-            created.Handle(job.Name, job.Handler(scopes, jobLogger, instruments), job.Declaration(options));
+            created.Handle(job.Name, job.Handler(created, scopes, jobLogger, instruments), job.Declaration(options));
         }
 
         created.Faulted += ex =>
@@ -277,7 +288,39 @@ internal sealed class TronRunnerService : IHostedService, IAsyncDisposable
             logger.LogWarning("Tron rejected the report of delivery {DeliveryId} ({Reason})", ex.DeliveryId, ex.Reason);
         };
         created.ReportRecorded += instruments.Recorded;
-        created.SessionStarted += session => logger.LogDebug("Tron session {SessionId} started", session);
+        created.SessionStarted += session =>
+        {
+            health.Connected();
+            logger.LogDebug("Tron session {SessionId} started", session);
+        };
+        created.SessionLost += session =>
+        {
+            health.NotConnected(TronRunnerHealth.ReconnectingReason);
+            logger.LogWarning("Tron session {SessionId} was lost; reconnecting", session);
+        };
+        created.JobDeclared += OnJobDeclared;
         return created;
+    }
+
+    private void OnJobDeclared(JobDeclarationResult result)
+    {
+        health.Record(result);
+        if (result.Outcome.Status != Status.Refused || !options.FailOnRefusedDeclaration)
+        {
+            return;
+        }
+
+        logger.LogCritical(
+            "Tron refused the declaration of job {Name} ({Reason}) and FailOnRefusedDeclaration is set; stopping the host",
+            result.Name,
+            result.Outcome.Reason);
+        if (lifetime is null)
+        {
+            logger.LogError("no IHostApplicationLifetime is registered, so the host cannot be stopped");
+            return;
+        }
+
+        // Off the runner's receive loop: stopping runs the host's shutdown, which stops this runner.
+        _ = Task.Run(lifetime.StopApplication);
     }
 }

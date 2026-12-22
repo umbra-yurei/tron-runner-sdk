@@ -158,7 +158,8 @@ func wireSeconds(field string, d time.Duration) (*int64, error) {
 // wire is the protocol declaration of job for the handler registered under handlerKey. Settings
 // left at their zero value are omitted.
 func (job JobDeclaration) wire(handlerKey string) (generated.JobDeclaration, error) {
-	out := generated.JobDeclaration{Name: job.Name, HandlerKey: handlerKey, Cron: job.Cron}
+	cron := job.Cron
+	out := generated.JobDeclaration{Name: job.Name, HandlerKey: handlerKey, Cron: &cron}
 	if job.TimeZone != "" {
 		zone := job.TimeZone
 		out.TimeZone = &zone

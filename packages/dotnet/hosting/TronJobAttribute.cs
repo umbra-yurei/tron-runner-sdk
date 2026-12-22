@@ -1,11 +1,12 @@
 namespace Cruma.Tron.Runner.Hosting;
 
 /// <summary>
-/// Declares a job class (<see cref="ITronJob"/> or <see cref="IPlainTronJob"/>) as a scheduled Tron job. The name is the
-/// job's identity in Tron: renaming the class is harmless, renaming the job creates a new one. The handler key the
-/// runner announces is the name. Every setting left unset takes Tron's default for a declared job (see
-/// <see cref="JobDeclaration"/>); <c>Tron:Jobs:&lt;name&gt;</c> configuration overrides <see cref="Cron"/> and
-/// <see cref="TimeZone"/>.
+/// Declares a job class (<see cref="ITronJob"/> or <see cref="IPlainTronJob"/>) as a Tron job. The name is the job's
+/// identity in Tron: renaming the class is harmless, renaming the job creates a new one. The handler key the runner
+/// announces is the name. A job sets exactly one schedule: <see cref="Cron"/>, or <see cref="Manual"/> for a job that
+/// runs only when triggered. Every setting left unset takes Tron's default for a declared job (see
+/// <see cref="JobDeclaration"/>); <c>Tron:Jobs:&lt;name&gt;</c> configuration overrides <see cref="Cron"/>,
+/// <see cref="Manual"/> and <see cref="TimeZone"/>.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
 public sealed class TronJobAttribute : Attribute
@@ -26,8 +27,18 @@ public sealed class TronJobAttribute : Attribute
     /// <summary>The job's name and handler key.</summary>
     public string Name { get; }
 
-    /// <summary>A cron expression with a seconds field, such as <c>0 30 5 * * *</c>. Required here or in configuration.</summary>
+    /// <summary>
+    /// A cron expression with a seconds field, such as <c>0 30 5 * * *</c>. A job needs this or <see cref="Manual"/>,
+    /// here or in configuration.
+    /// </summary>
     public string? Cron { get; set; }
+
+    /// <summary>
+    /// <c>true</c> declares a manual-only job: it has no schedule and runs only when triggered, from Tron's UI or API.
+    /// It is never implied: a job with neither this nor a <see cref="Cron"/> fails startup validation.
+    /// <c>Tron:Jobs:&lt;name&gt;:Cron</c> turns a manual job into a scheduled one for a deployment.
+    /// </summary>
+    public bool Manual { get; set; }
 
     /// <summary>The IANA time-zone name the cron expression is read in, such as <c>Europe/Stockholm</c> (default UTC).</summary>
     public string? TimeZone { get; set; }
@@ -79,11 +90,12 @@ public sealed class TronJobAttribute : Attribute
     /// <summary>Seconds between repeated notifications while a condition persists; unset notifies once. Used only with <see cref="Notify"/>.</summary>
     public int ReminderIntervalSeconds { get => reminderIntervalSeconds ?? 0; set => reminderIntervalSeconds = value; }
 
-    /// <summary>The declaration this attribute describes, with <paramref name="cron"/> and <paramref name="timeZone"/> already resolved against configuration.</summary>
-    internal JobDeclaration ToDeclaration(string cron, string? timeZone) => new()
+    /// <summary>The declaration this attribute describes, with <paramref name="schedule"/> and <paramref name="timeZone"/> already resolved against configuration.</summary>
+    internal JobDeclaration ToDeclaration(TronSchedule schedule, string? timeZone) => new()
     {
         Name = Name,
-        Cron = cron,
+        Cron = schedule.CronExpression,
+        Manual = schedule.IsManual,
         TimeZone = timeZone,
         Overlap = overlap,
         Retries = retries is { } count && count > 0
@@ -119,6 +131,11 @@ public sealed class TronJobAttribute : Attribute
     /// <summary>The attribute's own mistakes, found without contacting Tron.</summary>
     internal IEnumerable<string> Problems()
     {
+        if (Manual && !string.IsNullOrWhiteSpace(Cron))
+        {
+            yield return $"job '{Name}': [TronJob] sets both Cron and Manual; set one";
+        }
+
         if (retries is < 0)
         {
             yield return $"job '{Name}': Retries must not be negative";

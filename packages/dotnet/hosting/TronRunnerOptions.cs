@@ -36,7 +36,15 @@ public sealed class TronRunnerOptions
     public string? DisplayName { get; set; }
 
     /// <summary>
-    /// Per-job overrides keyed by the job's name (<c>Tron:Jobs:send-report:Cron</c>). A value set here wins over the
+    /// Whether a declaration Tron refuses stops the host (default <c>false</c>). Off, a refused declaration is logged,
+    /// reported by the health check and changes no job, while the runner keeps serving its other jobs. On, the runner
+    /// logs it as critical and calls <see cref="Microsoft.Extensions.Hosting.IHostApplicationLifetime.StopApplication"/>,
+    /// so a deploy whose job configuration Tron will not take does not keep running.
+    /// </summary>
+    public bool FailOnRefusedDeclaration { get; set; }
+
+    /// <summary>
+    /// Per-job overrides keyed by the job's name (<c>Tron:Jobs:send-report:Cron</c>, <c>Tron:Jobs:send-report:Manual</c>). A value set here wins over the
     /// <see cref="TronJobAttribute"/>. A key that names no registered job fails validation.
     /// </summary>
     public Dictionary<string, TronJobOverride> Jobs { get; set; } = new(StringComparer.Ordinal);
@@ -45,8 +53,18 @@ public sealed class TronRunnerOptions
 /// <summary>Configuration that overrides one job's <see cref="TronJobAttribute"/>; a value left unset keeps the attribute's.</summary>
 public sealed class TronJobOverride
 {
-    /// <summary>A cron expression with a seconds field that replaces the attribute's.</summary>
+    /// <summary>
+    /// A cron expression with a seconds field that replaces the attribute's schedule; it also turns a manual job into a
+    /// scheduled one.
+    /// </summary>
     public string? Cron { get; set; }
+
+    /// <summary>
+    /// <c>true</c> makes the job manual-only for this deployment, replacing the attribute's cron; <c>false</c> makes a
+    /// manual job need a cron, from the attribute or <see cref="Cron"/>. Unset keeps the attribute's choice. It cannot be
+    /// <c>true</c> together with <see cref="Cron"/>.
+    /// </summary>
+    public bool? Manual { get; set; }
 
     /// <summary>An IANA time-zone name that replaces the attribute's.</summary>
     public string? TimeZone { get; set; }

@@ -31,7 +31,17 @@ from tron_runner import (
 )
 from tron_runner.generated import protocol
 
-from .fake_tron import FakeTron, RunnerFrame, accept_refused, accepted, report_recorded, report_rejected, work
+from .fake_tron import (
+    FakeTron,
+    RunnerFrame,
+    accept_refused,
+    accepted,
+    checkpoint_recorded,
+    checkpoint_refused,
+    report_recorded,
+    report_rejected,
+    work,
+)
 
 T = TypeVar("T")
 SECRET = "delivery-secret"
@@ -231,6 +241,41 @@ def test_rejected_report_is_typed_and_keeps_the_secret(tmp_path: Path) -> None:
             assert error.reason is protocol.ReportRejection.WRONG_SECRET
             assert len(reports(tron)) == 1
             assert await store.pending() == [delivery_id]
+
+    run(scenario)
+
+
+def test_run_state_frames_are_tolerated_without_run_state_support(tmp_path: Path) -> None:
+    """What a Tron with run state may send an SDK without it: `attempt` and `state` on a retry's `work`, and an answer to a
+    checkpoint the SDK never sent, which is an error that costs the connection nothing."""
+
+    async def scenario() -> None:
+        delivery_id = uuid4()
+        async with FakeTron() as tron:
+            serve_one_delivery(tron, delivery_id)
+
+            async def on_announced(connection: ServerConnection, number: int) -> None:
+                await connection.send(checkpoint_recorded(delivery_id))
+                await connection.send(checkpoint_refused(delivery_id, protocol.CheckpointRefusal.SUPERSEDED))
+                await connection.send(work(delivery_id, attempt=2, state="page 4 of 9"))
+
+            tron.on_announced = on_announced
+            errors: list[Exception] = []
+            recorded = asyncio.Event()
+            runner = Runner(
+                tron.url,
+                "good",
+                secret_store=FileSecretStore(tmp_path),
+                on_error=errors.append,
+                on_report_recorded=lambda _: recorded.set(),
+            )
+            runner.register("backup", handler_ok)
+            await runner.start()
+            await recorded.wait()
+            await runner.stop()
+            assert [report.outcome.ok for report in reports(tron)] == ["done nightly"]
+            assert [type(error) for error in errors] == [MalformedFrameError, MalformedFrameError]
+            assert tron.connections == 1
 
     run(scenario)
 

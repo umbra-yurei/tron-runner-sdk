@@ -253,6 +253,8 @@ namespace Cruma.Tron.Runner.Generated
     {
         /// <summary>
         /// Cron expression with a seconds field, for example `0 30 5 * * *`.
+        /// Set exactly one of `cron` and `manual`; a declaration with neither or
+        /// both is refused as `invalid_schedule`.
         /// </summary>
         [JsonPropertyName("cron")]
         public string Cron { get; set; }
@@ -275,6 +277,15 @@ namespace Cruma.Tron.Runner.Generated
         /// </summary>
         [JsonPropertyName("lateness_threshold_seconds")]
         public long? LatenessThresholdSeconds { get; set; }
+
+        /// <summary>
+        /// `true` declares a manual-only job: it has no schedule and runs only
+        /// when triggered. Omitted means false, so a declaration without
+        /// `manual` is unchanged.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("manual")]
+        public bool? Manual { get; set; }
 
         /// <summary>
         /// Seconds a missed start may still be dispatched, within the scheduler's
@@ -607,6 +618,119 @@ namespace Cruma.Tron.Runner.Generated
     }
 
     /// <summary>
+    /// Record `state` as the run state of a delivery this or an earlier process accepted,
+    /// through the SDK's checkpoint call and the secret its store holds for the delivery.
+    /// Answered by `checkpoint_recorded`, `checkpoint_refused` or `error`. Only sent to adapters
+    /// registered with the `run_state` capability.
+    /// </summary>
+    public partial class CheckpointCommand
+    {
+        [JsonPropertyName("delivery_id")]
+        public Guid DeliveryId { get; set; }
+
+        [JsonPropertyName("state")]
+        public string State { get; set; }
+
+        [JsonPropertyName("type")]
+        public CheckpointCommandType Type { get; set; }
+    }
+
+    /// <summary>
+    /// Records the run's state while an accepted delivery runs, so a retry of
+    /// the run (on this or another runner) resumes from it. The state is
+    /// opaque to Tron: stored byte for byte, never parsed, shown read-only to
+    /// the job's owner; never put secrets in it. Each checkpoint replaces the
+    /// previous state. Only a `one_runner` job's currently accepted delivery
+    /// may checkpoint. Tron answers `checkpoint_recorded` once the state is
+    /// stored, or `checkpoint_refused`.
+    /// </summary>
+    public partial class CheckpointFrame
+    {
+        /// <summary>
+        /// The `delivery_id` from the `work` frame.
+        /// </summary>
+        [JsonPropertyName("delivery_id")]
+        public Guid DeliveryId { get; set; }
+
+        /// <summary>
+        /// The secret from the `accepted` frame for this delivery.
+        /// </summary>
+        [JsonPropertyName("secret")]
+        public string Secret { get; set; }
+
+        /// <summary>
+        /// The run's new state, within Tron's run-state size limit in bytes.
+        /// A longer state is refused whole, never truncated.
+        /// </summary>
+        [JsonPropertyName("state")]
+        public string State { get; set; }
+
+        [JsonPropertyName("type")]
+        public CheckpointCommandType Type { get; set; }
+    }
+
+    /// <summary>
+    /// The SDK's checkpoint call succeeded: Tron stored the state.
+    /// </summary>
+    public partial class CheckpointRecordedEvent
+    {
+        [JsonPropertyName("delivery_id")]
+        public Guid DeliveryId { get; set; }
+
+        [JsonPropertyName("type")]
+        public CheckpointRecordedEventType Type { get; set; }
+    }
+
+    /// <summary>
+    /// Answers a `checkpoint` whose state Tron has stored.
+    /// </summary>
+    public partial class CheckpointRecordedFrame
+    {
+        /// <summary>
+        /// The checkpointing delivery.
+        /// </summary>
+        [JsonPropertyName("delivery_id")]
+        public Guid DeliveryId { get; set; }
+
+        [JsonPropertyName("type")]
+        public CheckpointRecordedEventType Type { get; set; }
+    }
+
+    /// <summary>
+    /// The SDK's checkpoint call failed with a typed checkpoint-refused error.
+    /// </summary>
+    public partial class CheckpointRefusedEvent
+    {
+        [JsonPropertyName("delivery_id")]
+        public Guid DeliveryId { get; set; }
+
+        [JsonPropertyName("reason")]
+        public CheckpointRefusalEnum Reason { get; set; }
+
+        [JsonPropertyName("type")]
+        public CheckpointRefusedEventType Type { get; set; }
+    }
+
+    /// <summary>
+    /// Answers a `checkpoint` Tron did not store. The run keeps its previous
+    /// state.
+    /// </summary>
+    public partial class CheckpointRefusedFrame
+    {
+        /// <summary>
+        /// The delivery named in the checkpoint.
+        /// </summary>
+        [JsonPropertyName("delivery_id")]
+        public Guid DeliveryId { get; set; }
+
+        [JsonPropertyName("reason")]
+        public CheckpointRefusalEnum Reason { get; set; }
+
+        [JsonPropertyName("type")]
+        public CheckpointRefusedEventType Type { get; set; }
+    }
+
+    /// <summary>
     /// The SDK's connect call failed with a typed error.
     /// </summary>
     public partial class ConnectFailedEvent
@@ -648,6 +772,14 @@ namespace Cruma.Tron.Runner.Generated
     /// </summary>
     public partial class HandlerInvokedEvent
     {
+        /// <summary>
+        /// Which attempt of the run the SDK says this delivery is, 1 when Tron named none. Always
+        /// written by an adapter that declares the `run_state` capability, omitted by the rest.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("attempt")]
+        public long? Attempt { get; set; }
+
         [JsonPropertyName("delivery_id")]
         public Guid DeliveryId { get; set; }
 
@@ -662,6 +794,14 @@ namespace Cruma.Tron.Runner.Generated
 
         [JsonPropertyName("run_id")]
         public Guid RunId { get; set; }
+
+        /// <summary>
+        /// The run state the SDK gives the handler, exactly as last recorded. Omitted when the run
+        /// has none, and by adapters that do not declare the `run_state` capability.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("state")]
+        public string State { get; set; }
 
         [JsonPropertyName("type")]
         public HandlerInvokedEventType Type { get; set; }
@@ -769,6 +909,16 @@ namespace Cruma.Tron.Runner.Generated
         [JsonPropertyName("secret")]
         public string Secret { get; set; }
 
+        /// <summary>
+        /// Optional final run state, recorded under the same rules as
+        /// `checkpoint` before the result. A state Tron refuses never loses
+        /// the result: the report is still recorded and `report_recorded`
+        /// names why the state was not. Omitted leaves the run's state as it
+        /// is.
+        /// </summary>
+        [JsonPropertyName("state")]
+        public string State { get; set; }
+
         [JsonPropertyName("type")]
         public ReportFrameType Type { get; set; }
     }
@@ -837,6 +987,9 @@ namespace Cruma.Tron.Runner.Generated
         /// </summary>
         [JsonPropertyName("late")]
         public bool Late { get; set; }
+
+        [JsonPropertyName("state_refused")]
+        public CheckpointRefusalEnum? StateRefused { get; set; }
 
         [JsonPropertyName("type")]
         public ReportRecordedEventType Type { get; set; }
@@ -1027,6 +1180,10 @@ namespace Cruma.Tron.Runner.Generated
         [JsonPropertyName("accept_deadline")]
         public string AcceptDeadline { get; set; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonPropertyName("attempt")]
+        public long? Attempt { get; set; }
+
         /// <summary>
         /// Names this delivery; echo it in `accept` and `report`.
         /// </summary>
@@ -1060,6 +1217,14 @@ namespace Cruma.Tron.Runner.Generated
         [JsonPropertyName("scheduled_for")]
         public string ScheduledFor { get; set; }
 
+        /// <summary>
+        /// The run's state as last recorded by `checkpoint` or a final
+        /// `report`, shared by every attempt of the run. Omitted when the
+        /// run has no recorded state.
+        /// </summary>
+        [JsonPropertyName("state")]
+        public string State { get; set; }
+
         [JsonPropertyName("type")]
         public WorkFrameType Type { get; set; }
     }
@@ -1087,7 +1252,7 @@ namespace Cruma.Tron.Runner.Generated
     /// The `type` tag of every command the harness sends to an adapter, one JSON object per line
     /// on the adapter's standard input.
     /// </summary>
-    public enum AdapterCommandKindEnum { ListPending, ReportPending, Start, Stop };
+    public enum AdapterCommandKindEnum { Checkpoint, ListPending, ReportPending, Start, Stop };
 
     public enum AdapterErrorEventType { Error };
 
@@ -1095,15 +1260,18 @@ namespace Cruma.Tron.Runner.Generated
     /// The `type` tag of every event an adapter writes, one JSON object per line on its standard
     /// output.
     /// </summary>
-    public enum AdapterEventKindEnum { AcceptRefused, ConnectFailed, Connected, DeliveryAccepted, Error, HandlerInvoked, Pending, Ready, ReportRecorded, ReportRejected, Stopped, UnknownHandler };
+    public enum AdapterEventKindEnum { AcceptRefused, CheckpointRecorded, CheckpointRefused, ConnectFailed, Connected, DeliveryAccepted, Error, HandlerInvoked, Pending, Ready, ReportRecorded, ReportRejected, Stopped, UnknownHandler };
 
     /// <summary>
     /// An optional SDK feature an adapter declares it supports. Scenarios that need a capability
     /// run only for adapters that declare it and are reported as skipped by capability for the
-    /// rest. `declarations`: the SDK takes a job declaration beside a handler and announces it
-    /// in `announce.jobs` (`HandlerScript.declaration`).
+    /// rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
+    /// announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
+    /// SDK can announce a declaration with `manual: true` and no cron expression. `run_state`:
+    /// the SDK gives a handler the run's attempt number and last recorded state, and lets it
+    /// checkpoint a new state while the delivery runs.
     /// </summary>
-    public enum AdapterCapabilityElement { Declarations };
+    public enum AdapterCapabilityElement { Declarations, ManualDeclarations, RunState };
 
     public enum Mode { AdvancedAtLeast, AdvancedAtMost, EveryConnected, OneRunner };
 
@@ -1130,6 +1298,8 @@ namespace Cruma.Tron.Runner.Generated
     /// unknown_handler_key: The declaration's `handler_key` is not one of the announcement's
     /// `handler_keys`.
     /// invalid_cron: The `cron` expression does not parse.
+    /// invalid_schedule: The declaration sets neither `cron` nor `manual: true`, or sets both;
+    /// exactly one is required.
     /// unknown_time_zone: The `time_zone` is not a known IANA time-zone name.
     /// setting_out_of_range: A setting is outside what a job accepts: a non-positive timeout,
     /// threshold or limit, a miss grace outside the scheduler's window, a retry policy outside
@@ -1142,7 +1312,7 @@ namespace Cruma.Tron.Runner.Generated
     /// not_stored: Tron could not store the job. Nothing changed; it is tried again on the next
     /// `announce`.
     /// </summary>
-    public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone, Unknown };
+    public enum JobDeclarationRefusalEnum { DuplicateName, InvalidCron, InvalidName, InvalidSchedule, LiveJobLimitReached, NameManagedElsewhere, NotStored, SettingOutOfRange, UnknownHandlerKey, UnknownTimeZone, Unknown };
 
     public enum Status { Applied, Conflict, Refused, Unchanged, Unknown };
 
@@ -1153,6 +1323,28 @@ namespace Cruma.Tron.Runner.Generated
     public enum AuthenticatedFrameType { Authenticated };
 
     public enum AuthenticationFailedFrameType { AuthenticationFailed };
+
+    public enum CheckpointCommandType { Checkpoint };
+
+    public enum CheckpointRecordedEventType { CheckpointRecorded };
+
+    /// <summary>
+    /// Why a run state, sent in `checkpoint` or a final `report`, was not recorded.
+    /// unknown_delivery: No delivery with this id belongs to the sending worker API key, or that
+    /// key is revoked.
+    /// wrong_secret: The secret does not match the one issued in `accepted`, or the delivery was
+    /// never accepted, so no secret was issued.
+    /// superseded: This delivery is no longer the run's accepted delivery: it already reported
+    /// or failed, the run was retried onto another delivery, or the run has finished. Stop the
+    /// work; the run's state stays as the current delivery left it.
+    /// not_single_runner: The job does not deliver to exactly one runner (`every_connected` or
+    /// an advanced mode), so no single delivery owns the run's state.
+    /// too_large: The state is longer than Tron's run-state size limit in bytes. It is refused
+    /// whole, never truncated.
+    /// </summary>
+    public enum CheckpointRefusalEnum { NotSingleRunner, Superseded, TooLarge, UnknownDelivery, WrongSecret };
+
+    public enum CheckpointRefusedEventType { CheckpointRefused };
 
     /// <summary>
     /// Why `start` could not connect: `authentication_failed` (Tron answered
@@ -1215,12 +1407,12 @@ namespace Cruma.Tron.Runner.Generated
     /// <summary>
     /// The `type` tag of every frame a runner sends.
     /// </summary>
-    public enum RunnerFrameKindEnum { Accept, Announce, Authenticate, Report };
+    public enum RunnerFrameKindEnum { Accept, Announce, Authenticate, Checkpoint, Report };
 
     /// <summary>
     /// The `type` tag of every frame Tron sends. Decode this first, then the frame it names.
     /// </summary>
-    public enum ServerFrameKindEnum { AcceptRefused, Accepted, Announced, Authenticated, AuthenticationFailed, ProtocolError, ReportRecorded, ReportRejected, Work };
+    public enum ServerFrameKindEnum { AcceptRefused, Accepted, Announced, Authenticated, AuthenticationFailed, CheckpointRecorded, CheckpointRefused, ProtocolError, ReportRecorded, ReportRejected, Work };
 
     /// <summary>
     /// How a scripted handler finishes.
@@ -1336,6 +1528,41 @@ namespace Cruma.Tron.Runner.Generated
         public static AuthenticationFailedFrame FromJson(string json) => JsonSerializer.Deserialize<AuthenticationFailedFrame>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
+    public partial class CheckpointCommand
+    {
+        public static CheckpointCommand FromJson(string json) => JsonSerializer.Deserialize<CheckpointCommand>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class CheckpointFrame
+    {
+        public static CheckpointFrame FromJson(string json) => JsonSerializer.Deserialize<CheckpointFrame>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class CheckpointRecordedEvent
+    {
+        public static CheckpointRecordedEvent FromJson(string json) => JsonSerializer.Deserialize<CheckpointRecordedEvent>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class CheckpointRecordedFrame
+    {
+        public static CheckpointRecordedFrame FromJson(string json) => JsonSerializer.Deserialize<CheckpointRecordedFrame>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public class CheckpointRefusal
+    {
+        public static CheckpointRefusalEnum FromJson(string json) => JsonSerializer.Deserialize<CheckpointRefusalEnum>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class CheckpointRefusedEvent
+    {
+        public static CheckpointRefusedEvent FromJson(string json) => JsonSerializer.Deserialize<CheckpointRefusedEvent>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public partial class CheckpointRefusedFrame
+    {
+        public static CheckpointRefusedFrame FromJson(string json) => JsonSerializer.Deserialize<CheckpointRefusedFrame>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
     public partial class ConnectFailedEvent
     {
         public static ConnectFailedEvent FromJson(string json) => JsonSerializer.Deserialize<ConnectFailedEvent>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1359,6 +1586,11 @@ namespace Cruma.Tron.Runner.Generated
     public partial class DeliveryAcceptedEvent
     {
         public static DeliveryAcceptedEvent FromJson(string json) => JsonSerializer.Deserialize<DeliveryAcceptedEvent>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
+    }
+
+    public class DeliveryAttempt
+    {
+        public static long FromJson(string json) => JsonSerializer.Deserialize<long>(json, Cruma.Tron.Runner.Generated.Converter.Settings);
     }
 
     public partial class HandlerInvokedEvent
@@ -1596,11 +1828,19 @@ namespace Cruma.Tron.Runner.Generated
         public static string ToJson(this AuthenticateFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AuthenticatedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this AuthenticationFailedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this CheckpointCommand self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this CheckpointFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this CheckpointRecordedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this CheckpointRecordedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this CheckpointRefusalEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this CheckpointRefusedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this CheckpointRefusedFrame self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ConnectFailedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ConnectFailureEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this ConnectedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this DeclaredVersion self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this DeliveryAcceptedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
+        public static string ToJson(this long self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerInvokedEvent self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerOutcomeKindEnum self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
         public static string ToJson(this HandlerScript self) => JsonSerializer.Serialize(self, Cruma.Tron.Runner.Generated.Converter.Settings);
@@ -1674,6 +1914,10 @@ namespace Cruma.Tron.Runner.Generated
                 AuthenticateFrameTypeConverter.Singleton,
                 AuthenticatedFrameTypeConverter.Singleton,
                 AuthenticationFailedFrameTypeConverter.Singleton,
+                CheckpointCommandTypeConverter.Singleton,
+                CheckpointRecordedEventTypeConverter.Singleton,
+                CheckpointRefusalEnumConverter.Singleton,
+                CheckpointRefusedEventTypeConverter.Singleton,
                 ConnectFailureEnumConverter.Singleton,
                 ConnectFailedEventTypeConverter.Singleton,
                 ConnectedEventTypeConverter.Singleton,
@@ -1832,19 +2076,31 @@ namespace Cruma.Tron.Runner.Generated
         public override AdapterCapabilityElement Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
             var value = reader.GetString();
-            if (value == "declarations")
+            switch (value)
             {
-                return AdapterCapabilityElement.Declarations;
+                case "declarations":
+                    return AdapterCapabilityElement.Declarations;
+                case "manual_declarations":
+                    return AdapterCapabilityElement.ManualDeclarations;
+                case "run_state":
+                    return AdapterCapabilityElement.RunState;
             }
             throw new Exception("Cannot unmarshal type AdapterCapabilityElement");
         }
 
         public override void Write(Utf8JsonWriter writer, AdapterCapabilityElement value, JsonSerializerOptions options)
         {
-            if (value == AdapterCapabilityElement.Declarations)
+            switch (value)
             {
-                JsonSerializer.Serialize(writer, "declarations", options);
-                return;
+                case AdapterCapabilityElement.Declarations:
+                    JsonSerializer.Serialize(writer, "declarations", options);
+                    return;
+                case AdapterCapabilityElement.ManualDeclarations:
+                    JsonSerializer.Serialize(writer, "manual_declarations", options);
+                    return;
+                case AdapterCapabilityElement.RunState:
+                    JsonSerializer.Serialize(writer, "run_state", options);
+                    return;
             }
             throw new Exception("Cannot marshal type AdapterCapabilityElement");
         }
@@ -1861,6 +2117,8 @@ namespace Cruma.Tron.Runner.Generated
             var value = reader.GetString();
             switch (value)
             {
+                case "checkpoint":
+                    return AdapterCommandKindEnum.Checkpoint;
                 case "list_pending":
                     return AdapterCommandKindEnum.ListPending;
                 case "report_pending":
@@ -1877,6 +2135,9 @@ namespace Cruma.Tron.Runner.Generated
         {
             switch (value)
             {
+                case AdapterCommandKindEnum.Checkpoint:
+                    JsonSerializer.Serialize(writer, "checkpoint", options);
+                    return;
                 case AdapterCommandKindEnum.ListPending:
                     JsonSerializer.Serialize(writer, "list_pending", options);
                     return;
@@ -1934,6 +2195,10 @@ namespace Cruma.Tron.Runner.Generated
             {
                 case "accept_refused":
                     return AdapterEventKindEnum.AcceptRefused;
+                case "checkpoint_recorded":
+                    return AdapterEventKindEnum.CheckpointRecorded;
+                case "checkpoint_refused":
+                    return AdapterEventKindEnum.CheckpointRefused;
                 case "connect_failed":
                     return AdapterEventKindEnum.ConnectFailed;
                 case "connected":
@@ -1966,6 +2231,12 @@ namespace Cruma.Tron.Runner.Generated
             {
                 case AdapterEventKindEnum.AcceptRefused:
                     JsonSerializer.Serialize(writer, "accept_refused", options);
+                    return;
+                case AdapterEventKindEnum.CheckpointRecorded:
+                    JsonSerializer.Serialize(writer, "checkpoint_recorded", options);
+                    return;
+                case AdapterEventKindEnum.CheckpointRefused:
+                    JsonSerializer.Serialize(writer, "checkpoint_refused", options);
                     return;
                 case AdapterEventKindEnum.ConnectFailed:
                     JsonSerializer.Serialize(writer, "connect_failed", options);
@@ -2276,6 +2547,8 @@ namespace Cruma.Tron.Runner.Generated
                     return JobDeclarationRefusalEnum.InvalidCron;
                 case "invalid_name":
                     return JobDeclarationRefusalEnum.InvalidName;
+                case "invalid_schedule":
+                    return JobDeclarationRefusalEnum.InvalidSchedule;
                 case "live_job_limit_reached":
                     return JobDeclarationRefusalEnum.LiveJobLimitReached;
                 case "name_managed_elsewhere":
@@ -2304,6 +2577,9 @@ namespace Cruma.Tron.Runner.Generated
                     return;
                 case JobDeclarationRefusalEnum.InvalidName:
                     JsonSerializer.Serialize(writer, "invalid_name", options);
+                    return;
+                case JobDeclarationRefusalEnum.InvalidSchedule:
+                    JsonSerializer.Serialize(writer, "invalid_schedule", options);
                     return;
                 case JobDeclarationRefusalEnum.LiveJobLimitReached:
                     JsonSerializer.Serialize(writer, "live_job_limit_reached", options);
@@ -2480,6 +2756,136 @@ namespace Cruma.Tron.Runner.Generated
         }
 
         public static readonly AuthenticationFailedFrameTypeConverter Singleton = new AuthenticationFailedFrameTypeConverter();
+    }
+
+    internal class CheckpointCommandTypeConverter : JsonConverter<CheckpointCommandType>
+    {
+        public override bool CanConvert(Type t) => t == typeof(CheckpointCommandType);
+
+        public override CheckpointCommandType Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            if (value == "checkpoint")
+            {
+                return CheckpointCommandType.Checkpoint;
+            }
+            throw new Exception("Cannot unmarshal type CheckpointCommandType");
+        }
+
+        public override void Write(Utf8JsonWriter writer, CheckpointCommandType value, JsonSerializerOptions options)
+        {
+            if (value == CheckpointCommandType.Checkpoint)
+            {
+                JsonSerializer.Serialize(writer, "checkpoint", options);
+                return;
+            }
+            throw new Exception("Cannot marshal type CheckpointCommandType");
+        }
+
+        public static readonly CheckpointCommandTypeConverter Singleton = new CheckpointCommandTypeConverter();
+    }
+
+    internal class CheckpointRecordedEventTypeConverter : JsonConverter<CheckpointRecordedEventType>
+    {
+        public override bool CanConvert(Type t) => t == typeof(CheckpointRecordedEventType);
+
+        public override CheckpointRecordedEventType Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            if (value == "checkpoint_recorded")
+            {
+                return CheckpointRecordedEventType.CheckpointRecorded;
+            }
+            throw new Exception("Cannot unmarshal type CheckpointRecordedEventType");
+        }
+
+        public override void Write(Utf8JsonWriter writer, CheckpointRecordedEventType value, JsonSerializerOptions options)
+        {
+            if (value == CheckpointRecordedEventType.CheckpointRecorded)
+            {
+                JsonSerializer.Serialize(writer, "checkpoint_recorded", options);
+                return;
+            }
+            throw new Exception("Cannot marshal type CheckpointRecordedEventType");
+        }
+
+        public static readonly CheckpointRecordedEventTypeConverter Singleton = new CheckpointRecordedEventTypeConverter();
+    }
+
+    internal class CheckpointRefusalEnumConverter : JsonConverter<CheckpointRefusalEnum>
+    {
+        public override bool CanConvert(Type t) => t == typeof(CheckpointRefusalEnum);
+
+        public override CheckpointRefusalEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            switch (value)
+            {
+                case "not_single_runner":
+                    return CheckpointRefusalEnum.NotSingleRunner;
+                case "superseded":
+                    return CheckpointRefusalEnum.Superseded;
+                case "too_large":
+                    return CheckpointRefusalEnum.TooLarge;
+                case "unknown_delivery":
+                    return CheckpointRefusalEnum.UnknownDelivery;
+                case "wrong_secret":
+                    return CheckpointRefusalEnum.WrongSecret;
+            }
+            throw new Exception("Cannot unmarshal type CheckpointRefusalEnum");
+        }
+
+        public override void Write(Utf8JsonWriter writer, CheckpointRefusalEnum value, JsonSerializerOptions options)
+        {
+            switch (value)
+            {
+                case CheckpointRefusalEnum.NotSingleRunner:
+                    JsonSerializer.Serialize(writer, "not_single_runner", options);
+                    return;
+                case CheckpointRefusalEnum.Superseded:
+                    JsonSerializer.Serialize(writer, "superseded", options);
+                    return;
+                case CheckpointRefusalEnum.TooLarge:
+                    JsonSerializer.Serialize(writer, "too_large", options);
+                    return;
+                case CheckpointRefusalEnum.UnknownDelivery:
+                    JsonSerializer.Serialize(writer, "unknown_delivery", options);
+                    return;
+                case CheckpointRefusalEnum.WrongSecret:
+                    JsonSerializer.Serialize(writer, "wrong_secret", options);
+                    return;
+            }
+            throw new Exception("Cannot marshal type CheckpointRefusalEnum");
+        }
+
+        public static readonly CheckpointRefusalEnumConverter Singleton = new CheckpointRefusalEnumConverter();
+    }
+
+    internal class CheckpointRefusedEventTypeConverter : JsonConverter<CheckpointRefusedEventType>
+    {
+        public override bool CanConvert(Type t) => t == typeof(CheckpointRefusedEventType);
+
+        public override CheckpointRefusedEventType Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var value = reader.GetString();
+            if (value == "checkpoint_refused")
+            {
+                return CheckpointRefusedEventType.CheckpointRefused;
+            }
+            throw new Exception("Cannot unmarshal type CheckpointRefusedEventType");
+        }
+
+        public override void Write(Utf8JsonWriter writer, CheckpointRefusedEventType value, JsonSerializerOptions options)
+        {
+            if (value == CheckpointRefusedEventType.CheckpointRefused)
+            {
+                JsonSerializer.Serialize(writer, "checkpoint_refused", options);
+                return;
+            }
+            throw new Exception("Cannot marshal type CheckpointRefusedEventType");
+        }
+
+        public static readonly CheckpointRefusedEventTypeConverter Singleton = new CheckpointRefusedEventTypeConverter();
     }
 
     internal class ConnectFailureEnumConverter : JsonConverter<ConnectFailureEnum>
@@ -2982,6 +3388,8 @@ namespace Cruma.Tron.Runner.Generated
                     return RunnerFrameKindEnum.Announce;
                 case "authenticate":
                     return RunnerFrameKindEnum.Authenticate;
+                case "checkpoint":
+                    return RunnerFrameKindEnum.Checkpoint;
                 case "report":
                     return RunnerFrameKindEnum.Report;
             }
@@ -3000,6 +3408,9 @@ namespace Cruma.Tron.Runner.Generated
                     return;
                 case RunnerFrameKindEnum.Authenticate:
                     JsonSerializer.Serialize(writer, "authenticate", options);
+                    return;
+                case RunnerFrameKindEnum.Checkpoint:
+                    JsonSerializer.Serialize(writer, "checkpoint", options);
                     return;
                 case RunnerFrameKindEnum.Report:
                     JsonSerializer.Serialize(writer, "report", options);
@@ -3069,6 +3480,10 @@ namespace Cruma.Tron.Runner.Generated
                     return ServerFrameKindEnum.Authenticated;
                 case "authentication_failed":
                     return ServerFrameKindEnum.AuthenticationFailed;
+                case "checkpoint_recorded":
+                    return ServerFrameKindEnum.CheckpointRecorded;
+                case "checkpoint_refused":
+                    return ServerFrameKindEnum.CheckpointRefused;
                 case "protocol_error":
                     return ServerFrameKindEnum.ProtocolError;
                 case "report_recorded":
@@ -3099,6 +3514,12 @@ namespace Cruma.Tron.Runner.Generated
                     return;
                 case ServerFrameKindEnum.AuthenticationFailed:
                     JsonSerializer.Serialize(writer, "authentication_failed", options);
+                    return;
+                case ServerFrameKindEnum.CheckpointRecorded:
+                    JsonSerializer.Serialize(writer, "checkpoint_recorded", options);
+                    return;
+                case ServerFrameKindEnum.CheckpointRefused:
+                    JsonSerializer.Serialize(writer, "checkpoint_refused", options);
                     return;
                 case ServerFrameKindEnum.ProtocolError:
                     JsonSerializer.Serialize(writer, "protocol_error", options);
@@ -3253,7 +3674,7 @@ namespace Cruma.Tron.Runner.Generated
 
         public static readonly WorkFrameTypeConverter Singleton = new WorkFrameTypeConverter();
     }
-    
+
     public class DateOnlyConverter : JsonConverter<DateOnly>
     {
         private readonly string serializationFormat;

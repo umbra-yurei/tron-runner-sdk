@@ -56,7 +56,7 @@ work directory, which is kept on failure anyway, in `conformance/.run/release/<r
 
 authentication and announce; typed failure for a bad token and an unreachable Tron; reconnect after a dropped
 connection; handler-filtered delivery; two handlers on one runner each receiving the delivery for their own `handler_key`; accept + `Ok`; accept + `Err`; restart between accept and report;
-`wrong_secret`, `not_in_flight` and `delivery_timed_out` rejections; an `announced` answer whose per-job outcome status or refusal reason the SDK does not know (the proxy rewrites Tron's real answer; the runner must stay connected and serve the job); graceful drain (in-flight work finishes and its report acknowledgement arrives, with the proxy holding the acknowledgement, before `stopped`). The suite has no capacity cases: it does not test how many deliveries
+`wrong_secret`, `not_in_flight` and `delivery_timed_out` rejections; an `announced` answer whose per-job outcome status or refusal reason the SDK does not know (the proxy rewrites Tron's real answer; the runner must stay connected and serve the job); run state: the attempt number and the recorded state on a retry that lands on another runner, a recorded checkpoint, and the `too_large`, `superseded` and `not_single_runner` refusals; graceful drain (in-flight work finishes and its report acknowledgement arrives, with the proxy holding the acknowledgement, before `stopped`). The suite has no capacity cases: it does not test how many deliveries
 Tron sends a runner at once, or any other part of Tron's capacity-aware dispatch.
 
 Not covered black-box: `unknown_delivery` (either direction) and `already_resolved`, which an SDK cannot provoke
@@ -80,7 +80,9 @@ Contract for each message is in the schema's descriptions. In short:
    sent them).
 3. Write `handler_invoked`, `delivery_accepted`, `report_recorded`, `accept_refused` and `report_rejected` as the SDK
    goes. An `error` event means the SDK failed outside the typed paths and fails the scenario.
-4. `list_pending` -> `pending`; `report_pending` reports an earlier accepted delivery from the secret store.
+4. `list_pending` -> `pending`; `report_pending` reports an earlier accepted delivery from the secret store. `checkpoint` records
+   a run state for an accepted delivery and is answered by `checkpoint_recorded` or `checkpoint_refused`; only adapters that
+   declare the `run_state` capability are sent it, and they also put `attempt` and `state` on `handler_invoked`.
 5. `stop` drains — every accepted delivery's report is acknowledged or rejected by Tron before `stopped` — then exits 0.
 
 Incoming frames and commands are decoded with a generated tag probe (`Convert.toServerFrameTag`, `toAdapterCommandTag`)
@@ -90,12 +92,12 @@ The Python adapter (`adapters/python/adapter.py`) uses the SDK's public API, so 
 virtualenv first: `python3 -m venv packages/python/.venv && packages/python/.venv/bin/pip install -e 'packages/python[dev]'`.
 
 Register it in [`adapters.json`](adapters.json) (`name`, `command`, `cwd` relative to the repository root, and an optional `build` command the runner executes once from `cwd` before launching: a compiled SDK builds its adapter there, because a `go run`/`cargo run` wrapper would leave an orphan child when the harness kills the adapter, and optional `capabilities`). A
-scenario that needs an optional SDK feature names the capability it requires (`AdapterCapability` in the schema, today
-only `declarations`); it runs for adapters that declare that capability and is printed as `skip … (skipped by capability)`
+scenario that needs an optional SDK feature names the capability it requires (`AdapterCapability` in the schema: scheduled
+`declarations`, `manual_declarations` or `run_state`); it runs for adapters that declare that capability and is printed as `skip … (skipped by capability)`
 for the rest, and the closing line counts the skipped cases. The release run takes each packed adapter's capabilities
 from this file. Before the first case the harness also asks the Tron under test which capabilities it speaks
 (`server-support.ts`: it announces an empty `jobs` list on a fresh worker key, and `announced` means Tron takes
-declarations) and prints the answer. A scenario that requires a capability also needs Tron to support it, unless it
+declarations; a manual job and a checkpoint for an unknown delivery probe the other two) and prints the answer. A scenario that requires a capability also needs Tron to support it, unless it
 names that capability in `serverLacks`, in which case it runs only against a Tron without it: so the same suite
 proves the declaration fallback against an older Tron and the declaration scenarios against one that takes them, and the
 release run proves whichever the pinned Tron is. The
@@ -104,7 +106,9 @@ itself tested.
 
 ## Registered adapters
 
-- `reference-typescript` — the reference adapter in `adapters/reference/`.
+- `reference-typescript` — the reference adapter in `adapters/reference/`. It implements `run_state` but does not declare it in
+  `adapters.json`; of the registered adapters only `dotnet` does. To run those scenarios against the reference adapter, copy its
+  entry to another file, add `run_state` to its `capabilities`, and pass the file with `--registry`.
 - `python` — `conformance/adapters/python/adapter.py`, over the public API of `cruma-tron-runner`; it needs the virtualenv at
   `packages/python/.venv` described above.
 - `rust` — `packages/rust/conformance-adapter`, a binary over the public API of the `cruma-tron-runner` crate. The harness

@@ -93,13 +93,13 @@ func TestJobDeclarationWireCarriesEverySetting(t *testing.T) {
 		t.Fatalf("wire: %v", err)
 	}
 	got := roundTrip(t, wire)
-	zone, overlap := "Europe/Stockholm", generated.QueueOne
+	cron, zone, overlap := "0 30 5 * * *", "Europe/Stockholm", generated.QueueOne
 	limit, count := int64(2), int64(2)
 	deliveryTimeout, lateness, grace, reminder := int64(45), int64(300), int64(30), int64(3600)
 	want := generated.JobDeclaration{
 		Name:                     "nightly",
 		HandlerKey:               "send-report",
-		Cron:                     "0 30 5 * * *",
+		Cron:                     &cron,
 		TimeZone:                 &zone,
 		OverlapPolicy:            &overlap,
 		DeliveryTimeoutSeconds:   &deliveryTimeout,
@@ -150,7 +150,8 @@ func TestJobDeclarationWireOmitsSettingsLeftOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wire: %v", err)
 	}
-	want := generated.JobDeclaration{Name: "minimal", HandlerKey: "key", Cron: "0 * * * * *"}
+	cron := "0 * * * * *"
+	want := generated.JobDeclaration{Name: "minimal", HandlerKey: "key", Cron: &cron}
 	if got := roundTrip(t, wire); !reflect.DeepEqual(got, want) {
 		t.Fatalf("minimal declaration on the wire: got %s, want every optional setting omitted", describe(got))
 	}

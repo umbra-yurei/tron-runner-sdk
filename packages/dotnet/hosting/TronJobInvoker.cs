@@ -27,7 +27,9 @@ public sealed class TronJobInvoker
 
     /// <summary>
     /// Runs the job named by <paramref name="jobName"/>. The optional context supplies fake run fields and is not
-    /// mutated; the selected job name and new per-run scope are applied to a copy.
+    /// mutated; the selected job name and new per-run scope are applied to a copy. The copy shares the context's
+    /// <see cref="TronJobContext.State"/>, so a test reads there what the job recorded, and passes the same state with
+    /// <see cref="TronJobContext.Attempt"/> 2 to run the retry that resumes from it.
     /// </summary>
     public async Task<Outcome> InvokeAsync(
         string jobName,
@@ -53,6 +55,8 @@ public sealed class TronJobInvoker
             JobId = context.JobId,
             JobName = jobName,
             ScheduledFor = context.ScheduledFor,
+            Attempt = context.Attempt,
+            State = context.State,
         };
         return await registration.InvokeAsync(
             services.GetRequiredService<IServiceScopeFactory>(),

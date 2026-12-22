@@ -18,6 +18,9 @@ public sealed class RunnerClient : IAsyncDisposable
 {
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(2);
 
+    // Tron's WebSocket drops the connection on a longer frame, far above its run-state limit, instead of refusing the state.
+    private const int MaxFrameBytes = 16 * 1024 * 1024;
+
     private readonly RunnerClientOptions options;
     private readonly ISecretStore store;
     private readonly Uri channelUri;
@@ -237,6 +240,73 @@ public sealed class RunnerClient : IAsyncDisposable
         finally
         {
             End(deliveryId);
+        }
+    }
+
+    /// <summary>
+    /// Records <paramref name="state"/> as the run's state, so a retry of the run, on this or any other runner, gets it as
+    /// <see cref="Delivery.State"/>. Each checkpoint replaces the previous state. Returns once Tron stored it; if the connection
+    /// drops first it is sent again on the next one. Uses the delivery's stored secret, like a report.
+    /// <para>
+    /// Only the accepted delivery of a job that delivers to one runner has run state, and Tron limits its size (32 KiB by
+    /// default). Tron keeps the string as given and shows it to the job's owner: never put secrets in it.
+    /// </para>
+    /// </summary>
+    /// <param name="deliveryId">The accepted delivery whose run the state belongs to.</param>
+    /// <param name="state">The new state; opaque to Tron.</param>
+    /// <param name="cancellationToken">Stops waiting. A checkpoint already sent may still be recorded.</param>
+    /// <exception cref="CheckpointRefusedException">Tron refused it, for the typed reason; the connection and the delivery are unaffected.</exception>
+    /// <exception cref="RunStateNotSupportedException">The connected Tron predates run state.</exception>
+    /// <exception cref="MissingSecretException">The store has no secret for the delivery.</exception>
+    public async Task CheckpointAsync(Guid deliveryId, string state, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var secret = await store.LoadAsync(deliveryId, cancellationToken).ConfigureAwait(false) ?? throw new MissingSecretException(deliveryId);
+        var json = new CheckpointFrame { Type = CheckpointCommandType.Checkpoint, DeliveryId = deliveryId, Secret = secret, State = state }.ToJson();
+        if (!FitsInFrame(json))
+        {
+            throw new CheckpointRefusedException(deliveryId, CheckpointRefusalEnum.TooLarge);
+        }
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var session = await WaitForSessionAsync(cancellationToken).ConfigureAwait(false);
+            if (session.RunStateUnsupported)
+            {
+                throw new RunStateNotSupportedException(deliveryId);
+            }
+
+            var sent = new StateFrame(deliveryId, IsReport: false);
+            try
+            {
+                // Cancelling a WebSocket send aborts the connection every delivery shares, so the caller's token only ends the wait.
+                await session.SendAsync(json, CancellationToken.None, sent).WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsConnectionFailure(ex, cancellationToken))
+            {
+                await Task.WhenAny(session.Lost, Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken)).ConfigureAwait(false);
+                continue;
+            }
+
+            await Task.WhenAny(sent.Answer.Task, session.Lost).WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!sent.Answer.Task.IsCompleted)
+            {
+                continue;
+            }
+
+            var answer = await sent.Answer.Task.ConfigureAwait(false);
+            if (!answer.Understood)
+            {
+                throw new RunStateNotSupportedException(deliveryId);
+            }
+
+            if (answer.Refusal is { } reason)
+            {
+                throw new CheckpointRefusedException(deliveryId, reason);
+            }
+
+            return;
         }
     }
 
@@ -472,7 +542,7 @@ public sealed class RunnerClient : IAsyncDisposable
         {
             case ServerFrameKindEnum.Authenticated:
                 session.Id = AuthenticatedFrame.FromJson(text).SessionId;
-                await session.SendAsync(AnnouncementFrame(withJobs: true), token).ConfigureAwait(false);
+                await session.SendAsync(AnnouncementFrame(AnnouncedJobs.All), token).ConfigureAwait(false);
                 break;
             case ServerFrameKindEnum.Announced:
                 OnDeclarationResults(session, AnnouncedFrame.FromJson(text).Jobs);
@@ -488,12 +558,18 @@ public sealed class RunnerClient : IAsyncDisposable
                 throw new ConnectFailedException(ConnectFailureEnum.AuthenticationFailed);
             case ServerFrameKindEnum.ProtocolError:
                 var reason = ProtocolErrorFrame.FromJson(text).Reason;
-                // A Tron without declaration support cannot decode an announcement carrying `jobs` and answers it as a
-                // malformed message, leaving the connection unannounced: announce again on it, without the jobs.
-                if (!session.Announced && !session.WithoutJobs && declarations.Count > 0 && reason == ProtocolViolationEnum.MalformedMessage)
+                // A Tron that cannot decode the announcement's jobs answers it as a malformed message, leaving the
+                // connection unannounced: announce again on it with less. One without manual declarations gets the
+                // scheduled declarations alone; one without declaration support, none.
+                if (!session.Announced && reason == ProtocolViolationEnum.MalformedMessage && Fallback(session.Jobs) is { } fallback)
                 {
-                    session.WithoutJobs = true;
-                    await session.SendAsync(AnnouncementFrame(withJobs: false), token).ConfigureAwait(false);
+                    session.Jobs = fallback;
+                    await session.SendAsync(AnnouncementFrame(fallback), token).ConfigureAwait(false);
+                    break;
+                }
+
+                if (session.Announced && reason == ProtocolViolationEnum.MalformedMessage && session.StateFrameNotUnderstood())
+                {
                     break;
                 }
 
@@ -523,12 +599,29 @@ public sealed class RunnerClient : IAsyncDisposable
                 break;
             case ServerFrameKindEnum.ReportRecorded:
                 var recorded = ReportRecordedFrame.FromJson(text);
-                CompleteReport(recorded.DeliveryId, waiter => waiter.TrySetResult(new ReportReceipt(recorded.DeliveryId, recorded.Late)));
+                CompleteReport(recorded.DeliveryId, waiter => waiter.TrySetResult(new ReportReceipt(recorded.DeliveryId, recorded.Late) { StateRefused = recorded.StateRefused }));
+                session.ReportAnswered(recorded.DeliveryId);
                 break;
             case ServerFrameKindEnum.ReportRejected:
                 var rejected = ReportRejectedFrame.FromJson(text);
                 CompleteReport(rejected.DeliveryId, waiter => waiter.TrySetException(new ReportRejectedException(rejected.DeliveryId, rejected.Reason)));
+                session.ReportAnswered(rejected.DeliveryId);
                 break;
+            case ServerFrameKindEnum.CheckpointRecorded:
+                OnCheckpointAnswer(session, CheckpointRecordedFrame.FromJson(text).DeliveryId, refusal: null);
+                break;
+            case ServerFrameKindEnum.CheckpointRefused:
+                var checkpointRefused = CheckpointRefusedFrame.FromJson(text);
+                OnCheckpointAnswer(session, checkpointRefused.DeliveryId, checkpointRefused.Reason);
+                break;
+        }
+    }
+
+    private void OnCheckpointAnswer(Session session, Guid deliveryId, CheckpointRefusalEnum? refusal)
+    {
+        if (!session.CheckpointAnswered(deliveryId, refusal))
+        {
+            Fault(new InvalidDataException($"Tron answered a checkpoint for delivery {deliveryId} that was never sent"));
         }
     }
 
@@ -539,15 +632,32 @@ public sealed class RunnerClient : IAsyncDisposable
             return;
         }
 
-        if (session.WithoutJobs || results is null)
+        if (session.Jobs == AnnouncedJobs.None)
+        {
+            ReportDeclarationsUnsupported();
+            return;
+        }
+
+        if (session.Jobs == AnnouncedJobs.Scheduled)
+        {
+            // Left out of the announcement Tron took: each is answered here as Tron would answer a declaration it
+            // refuses, so callers and health checks see it.
+            foreach (var manual in declarations.Where(IsManual))
+            {
+                logger.LogWarning("declared job {Name} refused: {Reason}", manual.Name, JobDeclaration.ManualNotSupportedMessage);
+                Raise(JobDeclared, new JobDeclarationResult { Name = manual.Name, Outcome = new JobDeclarationOutcome { Status = Status.Refused } });
+            }
+        }
+
+        if (Announced(session.Jobs).Count == 0)
+        {
+            return;
+        }
+
+        if (results is null)
         {
             // A Tron that reads the announcement but does not answer its jobs did not take them either.
-            if (!declarationsUnsupportedReported)
-            {
-                declarationsUnsupportedReported = true;
-                logger.LogWarning(JobDeclaration.NotSupportedMessage);
-            }
-
+            ReportDeclarationsUnsupported();
             return;
         }
 
@@ -558,7 +668,34 @@ public sealed class RunnerClient : IAsyncDisposable
         }
     }
 
-    private string AnnouncementFrame(bool withJobs) =>
+    private void ReportDeclarationsUnsupported()
+    {
+        if (!declarationsUnsupportedReported)
+        {
+            declarationsUnsupportedReported = true;
+            logger.LogWarning(JobDeclaration.NotSupportedMessage);
+        }
+    }
+
+    private static bool IsManual(Generated.JobDeclaration declaration) => declaration.Manual == true;
+
+    /// <summary>The declarations an announcement of <paramref name="jobs"/> carries.</summary>
+    private List<Generated.JobDeclaration> Announced(AnnouncedJobs jobs) => jobs switch
+    {
+        AnnouncedJobs.All => declarations.ToList(),
+        AnnouncedJobs.Scheduled => declarations.Where(declaration => !IsManual(declaration)).ToList(),
+        _ => new List<Generated.JobDeclaration>(),
+    };
+
+    /// <summary>What to announce after Tron could not decode an announcement of <paramref name="sent"/>, or <c>null</c> when nothing smaller is left.</summary>
+    private AnnouncedJobs? Fallback(AnnouncedJobs sent) => sent switch
+    {
+        AnnouncedJobs.All when declarations.Any(IsManual) => AnnouncedJobs.Scheduled,
+        AnnouncedJobs.All or AnnouncedJobs.Scheduled when Announced(sent).Count > 0 => AnnouncedJobs.None,
+        _ => null,
+    };
+
+    private string AnnouncementFrame(AnnouncedJobs jobs) =>
         new AnnounceFrame
         {
             Type = AnnounceFrameType.Announce,
@@ -567,7 +704,7 @@ public sealed class RunnerClient : IAsyncDisposable
                 ConcurrencyCapacity = options.ConcurrencyCapacity,
                 DisplayName = options.DisplayName,
                 HandlerKeys = handlers.Keys.Order(StringComparer.Ordinal).ToList(),
-                Jobs = withJobs && declarations.Count > 0 ? declarations.ToList() : null,
+                Jobs = Announced(jobs) is { Count: > 0 } announced ? announced : null,
                 Labels = labels?.ToList(),
                 ProtocolVersion = SupportedProtocolVersion,
                 RunnerVersion = options.RunnerVersion,
@@ -594,7 +731,11 @@ public sealed class RunnerClient : IAsyncDisposable
             frame.JobId,
             frame.JobName,
             DateTimeOffset.Parse(frame.ScheduledFor, CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse(frame.AcceptDeadline, CultureInfo.InvariantCulture));
+            DateTimeOffset.Parse(frame.AcceptDeadline, CultureInfo.InvariantCulture))
+        {
+            Attempt = (int)(frame.Attempt ?? 1),
+            State = frame.State,
+        };
         if (!Begin(delivery.DeliveryId))
         {
             return;
@@ -683,7 +824,17 @@ public sealed class RunnerClient : IAsyncDisposable
     private async Task<ReportReceipt> ReportAsync(Guid deliveryId, Outcome outcome, CancellationToken token)
     {
         var secret = await store.LoadAsync(deliveryId, token).ConfigureAwait(false) ?? throw new MissingSecretException(deliveryId);
-        var frame = new ReportFrame { Type = ReportFrameType.Report, DeliveryId = deliveryId, Secret = secret, Outcome = outcome.ToWire() }.ToJson();
+        string Frame(string? state) =>
+            new ReportFrame { Type = ReportFrameType.Report, DeliveryId = deliveryId, Secret = secret, Outcome = outcome.ToWire(), State = state }.ToJson();
+        var withoutState = Frame(null);
+        var withState = outcome.State is { } state ? Frame(state) : null;
+        var stateTooLong = withState is not null && !FitsInFrame(withState);
+        if (stateTooLong)
+        {
+            withState = null;
+        }
+
+        var stateUnsupported = false;
         var waiter = new TaskCompletionSource<ReportReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (gate)
         {
@@ -699,24 +850,43 @@ public sealed class RunnerClient : IAsyncDisposable
             while (true)
             {
                 var session = await WaitForSessionAsync(token).ConfigureAwait(false);
+                stateUnsupported = withState is not null && session.RunStateUnsupported;
+                var sentState = withState is null || stateUnsupported ? null : new StateFrame(deliveryId, IsReport: true);
                 try
                 {
-                    await session.SendAsync(frame, token).ConfigureAwait(false);
+                    await session.SendAsync(sentState is null ? withoutState : withState!, token, sentState).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or InvalidOperationException or IOException)
+                catch (Exception ex) when (IsConnectionFailure(ex, token))
                 {
                     await Task.WhenAny(session.Lost, Task.Delay(TimeSpan.FromMilliseconds(100), token)).ConfigureAwait(false);
                     continue;
                 }
 
                 // The answer can only come on the connection that carried the report; if it is lost first, send again on the next.
-                if (await Task.WhenAny(waiter.Task, session.Lost).ConfigureAwait(false) == waiter.Task)
+                // A Tron that could not read the report because of its state gets it again without.
+                await Task.WhenAny(waiter.Task, session.Lost, sentState?.Answer.Task ?? session.Lost).ConfigureAwait(false);
+                if (waiter.Task.IsCompleted)
                 {
                     break;
                 }
             }
 
             var receipt = await waiter.Task.ConfigureAwait(false);
+            if (stateTooLong)
+            {
+                receipt = receipt with { StateRefused = CheckpointRefusalEnum.TooLarge };
+            }
+
+            receipt = receipt with { StateNotSupported = stateUnsupported };
+            if (receipt.StateRefused is { } refusal)
+            {
+                logger.LogWarning("the final state of delivery {DeliveryId} was not recorded: {Reason}", deliveryId, refusal);
+            }
+            else if (receipt.StateNotSupported)
+            {
+                logger.LogWarning("the final state of delivery {DeliveryId} was not recorded: run state not supported by this server", deliveryId);
+            }
+
             await store.RemoveAsync(deliveryId, token).ConfigureAwait(false);
             return receipt;
         }
@@ -728,6 +898,13 @@ public sealed class RunnerClient : IAsyncDisposable
             }
         }
     }
+
+    private static bool FitsInFrame(string json) => Encoding.UTF8.GetByteCount(json) <= MaxFrameBytes;
+
+    /// <summary>Whether a send failed with its connection, rather than because the caller gave up. An aborted socket cancels its sends.</summary>
+    private static bool IsConnectionFailure(Exception ex, CancellationToken token) =>
+        ex is WebSocketException or ObjectDisposedException or InvalidOperationException or IOException
+        || (ex is OperationCanceledException && !token.IsCancellationRequested);
 
     private void CompleteReport(Guid deliveryId, Action<TaskCompletionSource<ReportReceipt>> complete)
     {
@@ -846,9 +1023,37 @@ public sealed class RunnerClient : IAsyncDisposable
         }
     }
 
+    /// <summary>Which declarations an announcement carries.</summary>
+    private enum AnnouncedJobs
+    {
+        /// <summary>Every declaration.</summary>
+        All,
+
+        /// <summary>The cron declarations, for a Tron that cannot read a manual one.</summary>
+        Scheduled,
+
+        /// <summary>None, for a Tron without declaration support.</summary>
+        None,
+    }
+
+    /// <summary>A sent frame that carries run state: a checkpoint, or a report with a final state.</summary>
+    private sealed record StateFrame(Guid DeliveryId, bool IsReport)
+    {
+        /// <summary>Tron's answer to a checkpoint; for a report, completed only when Tron did not understand it.</summary>
+        public TaskCompletionSource<StateAnswer> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>What Tron said to a <see cref="StateFrame"/>: not understood, recorded, or refused with a reason.</summary>
+    private readonly record struct StateAnswer(bool Understood, CheckpointRefusalEnum? Refusal);
+
     private sealed class Session
     {
         private readonly SemaphoreSlim sendLock = new(1, 1);
+
+        // In the order they were sent. Tron answers a connection's frames in order, so an answer is always the oldest one's:
+        // that tells two checkpoints of one delivery apart, and names the frame an older Tron's protocol_error is about.
+        private readonly Queue<StateFrame> stateFrames = new();
+        private volatile bool runStateUnsupported;
         private readonly TaskCompletionSource lost = NewSignal();
 
         public Session(ClientWebSocket socket) => Socket = socket;
@@ -859,18 +1064,60 @@ public sealed class RunnerClient : IAsyncDisposable
 
         public bool Announced { get; set; }
 
-        // Set once the announcement was sent again without jobs to a Tron that cannot read them.
-        public bool WithoutJobs { get; set; }
+        // Lowered when Tron cannot read the announcement's jobs and it is sent again with fewer.
+        public AnnouncedJobs Jobs { get; set; } = AnnouncedJobs.All;
+
+        /// <summary>This connection's Tron could not decode a frame carrying run state, so none is sent on it again.</summary>
+        public bool RunStateUnsupported => runStateUnsupported;
 
         public Task Lost => lost.Task;
 
         public void MarkLost() => lost.TrySetResult();
 
-        public async Task SendAsync(string json, CancellationToken token)
+        /// <summary>Completes the oldest unanswered checkpoint; false when that is not one for this delivery.</summary>
+        public bool CheckpointAnswered(Guid deliveryId, CheckpointRefusalEnum? refusal)
+        {
+            var frame = TakeOldest(oldest => !oldest.IsReport && oldest.DeliveryId == deliveryId);
+            return frame is not null && frame.Answer.TrySetResult(new StateAnswer(Understood: true, refusal));
+        }
+
+        /// <summary>Forgets a report that carried a final state; its receipt is delivered to the report's own waiter.</summary>
+        public void ReportAnswered(Guid deliveryId) => TakeOldest(oldest => oldest.IsReport && oldest.DeliveryId == deliveryId);
+
+        /// <summary>Tron could not decode a frame; false when none carrying run state is unanswered.</summary>
+        public bool StateFrameNotUnderstood()
+        {
+            if (TakeOldest(_ => true) is not { } frame)
+            {
+                return false;
+            }
+
+            runStateUnsupported = true;
+            return frame.Answer.TrySetResult(new StateAnswer(Understood: false, Refusal: null));
+        }
+
+        private StateFrame? TakeOldest(Func<StateFrame, bool> expected)
+        {
+            lock (stateFrames)
+            {
+                return stateFrames.TryPeek(out var oldest) && expected(oldest) ? stateFrames.Dequeue() : null;
+            }
+        }
+
+        /// <summary>Sends one frame; <paramref name="stateFrame"/> describes it when it carries run state.</summary>
+        public async Task SendAsync(string json, CancellationToken token, StateFrame? stateFrame = null)
         {
             await sendLock.WaitAsync(token).ConfigureAwait(false);
             try
             {
+                if (stateFrame is not null)
+                {
+                    lock (stateFrames)
+                    {
+                        stateFrames.Enqueue(stateFrame);
+                    }
+                }
+
                 await Socket.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, endOfMessage: true, token).ConfigureAwait(false);
             }
             finally

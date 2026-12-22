@@ -2,7 +2,8 @@ use crate::{
     declaration::{self, Declarations, DECLARATIONS_NOT_SUPPORTED},
     protocol::{
         AcceptFrame, AcceptFrameType, AcceptedFrame, AnnounceFrame, AnnounceFrameType, AnnouncedFrame, AuthenticateFrame,
-        AuthenticateFrameType, ProtocolViolation, RunnerAnnouncement, ServerFrameKind, ServerFrameTag, WorkFrame,
+        AuthenticateFrameType, CheckpointRecordedFrame, CheckpointRefusedFrame, ProtocolViolation, RunnerAnnouncement, ServerFrameKind,
+        ServerFrameTag, WorkFrame,
     },
     runner::{report_frame, Config, Event, Job, JobResult},
     Error,
@@ -63,6 +64,8 @@ enum Frame {
     AcceptRefused(crate::protocol::AcceptRefusedFrame),
     ReportRecorded(crate::protocol::ReportRecordedFrame),
     ReportRejected(crate::protocol::ReportRejectedFrame),
+    CheckpointRecorded(CheckpointRecordedFrame),
+    CheckpointRefused(CheckpointRefusedFrame),
     ProtocolError(crate::protocol::ProtocolErrorFrame),
 }
 
@@ -80,6 +83,8 @@ fn decode(text: &str) -> Result<Frame, Error> {
         ServerFrameKind::AcceptRefused => Frame::AcceptRefused(parse(text)?),
         ServerFrameKind::ReportRecorded => Frame::ReportRecorded(parse(text)?),
         ServerFrameKind::ReportRejected => Frame::ReportRejected(parse(text)?),
+        ServerFrameKind::CheckpointRecorded => Frame::CheckpointRecorded(parse(text)?),
+        ServerFrameKind::CheckpointRefused => Frame::CheckpointRefused(parse(text)?),
         ServerFrameKind::ProtocolError => Frame::ProtocolError(parse(text)?),
     })
 }
@@ -441,6 +446,13 @@ impl Actor {
                 }
             }
             Frame::ProtocolError(error) => self.fail(Error::ProtocolViolation(error.reason)),
+            // This SDK sends no `checkpoint`, so nothing awaits an answer to one.
+            Frame::CheckpointRecorded(CheckpointRecordedFrame { delivery_id, .. })
+            | Frame::CheckpointRefused(CheckpointRefusedFrame { delivery_id, .. }) => {
+                self.fail(Error::UnexpectedFrame(format!(
+                    "an answer to a checkpoint never sent, for {delivery_id}"
+                )));
+            }
             Frame::Authenticated(_) | Frame::Announced(_) | Frame::AuthenticationFailed => {
                 self.fail(Error::UnexpectedFrame("a handshake frame on an established connection".into()));
             }
