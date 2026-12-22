@@ -58,9 +58,19 @@ checks is marked **[tested]**.
    - A recorded report deletes the stored secret. **[tested]**
    - A rejected report is a typed `report_rejected` error with the closed rejection reason; the SDK does not retry
      it and does not delete the secret. **[tested: wrong_secret, not_in_flight]**
-7. **Typed errors.** Every Tron refusal (`AcceptRefusal`, `ReportRejection`, `ProtocolViolation`) and every connect
+7. **Typed errors.** Every Tron refusal (`AcceptRefusal`, `ReportRejection`, `CheckpointRefusal`, `ProtocolViolation`) and every connect
    failure surfaces as a value of the generated closed enum, never as free text parsed from a message.
-8. **Graceful drain and shutdown.** `stop` stops taking new work, waits for in-flight handlers to finish and for
+8. **Run state** (optional; the `run_state` capability). The SDK gives a handler the run's attempt number and its last
+   recorded state, and lets it checkpoint a new state while the delivery runs. An SDK without it ignores both fields of
+   `work` and sends no `checkpoint`. **[tested]** (only for adapters declaring the `run_state` capability, the rest
+   reported as skipped by capability)
+   - The attempt is 1 when Tron does not name one. The state is an opaque string, passed on as recorded; a run without one
+     has no state, which is not the same as an empty state.
+   - A checkpoint names a delivery and uses the secret the store holds for it, as a report does, and completes only when
+     Tron answers `checkpoint_recorded`.
+   - `checkpoint_refused` is a typed error carrying the closed `CheckpointRefusal` reason. It ends neither the connection
+     nor the delivery, which still reports. **[tested: too_large, superseded, not_single_runner]**
+9. **Graceful drain and shutdown.** `stop` stops taking new work, waits for in-flight handlers to finish and for
    their reports to be answered, then closes the connection and returns. **[tested]**
 
 Retries of failed deliveries are Tron's concern and not part of this contract.

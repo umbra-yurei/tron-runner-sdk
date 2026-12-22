@@ -14,12 +14,15 @@ import {
   type RunOutcome,
   type ServerFrameKind,
   type StartCommand,
+  type WorkFrame,
 } from "../../../packages/typescript/src/generated/protocol.ts";
 import { PROTOCOL_VERSION } from "../../../packages/typescript/src/generated/protocol-version.ts";
 
 const SDK_VERSION = "0.0.0-reference";
 const BACKOFF_INITIAL_MS = 100;
 const BACKOFF_MAX_MS = 5_000;
+// The attempt a `work` frame without `attempt` stands for.
+const FIRST_ATTEMPT = 1;
 
 type Frame = ReturnType<(typeof serverDecoders)[ServerFrameKind]>;
 
@@ -32,6 +35,8 @@ const serverDecoders = {
   accept_refused: Convert.toAcceptRefusedFrame,
   report_recorded: Convert.toReportRecordedFrame,
   report_rejected: Convert.toReportRejectedFrame,
+  checkpoint_recorded: Convert.toCheckpointRecordedFrame,
+  checkpoint_refused: Convert.toCheckpointRefusedFrame,
   protocol_error: Convert.toProtocolErrorFrame,
 } satisfies Record<ServerFrameKind, (json: string) => unknown>;
 
@@ -175,7 +180,7 @@ class Runner {
         }
         this.unanswered.add(frame.delivery_id);
         this.send(Convert.acceptFrameToJson({ type: "accept", delivery_id: frame.delivery_id }));
-        this.pendingWork.set(frame.delivery_id, { runId: frame.run_id, jobId: frame.job_id, jobName: frame.job_name, handler });
+        this.pendingWork.set(frame.delivery_id, { frame, handler });
         break;
       }
       case "accepted":
@@ -195,11 +200,17 @@ class Runner {
         emit({ type: "report_rejected", delivery_id: frame.delivery_id, reason: frame.reason });
         this.answered(frame.delivery_id);
         break;
+      case "checkpoint_recorded":
+        emit({ type: "checkpoint_recorded", delivery_id: frame.delivery_id });
+        break;
+      case "checkpoint_refused":
+        emit({ type: "checkpoint_refused", delivery_id: frame.delivery_id, reason: frame.reason });
+        break;
     }
   }
 
   private sessionId = "";
-  private readonly pendingWork = new Map<string, { runId: string; jobId: string; jobName: string; handler: HandlerScript }>();
+  private readonly pendingWork = new Map<string, { frame: WorkFrame; handler: HandlerScript }>();
 
   private announce(): void {
     this.send(
@@ -230,9 +241,11 @@ class Runner {
       type: "handler_invoked",
       handler_key: handler.handler_key,
       delivery_id: frame.delivery_id,
-      run_id: work.runId,
-      job_id: work.jobId,
-      job_name: work.jobName,
+      run_id: work.frame.run_id,
+      job_id: work.frame.job_id,
+      job_name: work.frame.job_name,
+      attempt: work.frame.attempt ?? FIRST_ATTEMPT,
+      ...(work.frame.state === undefined || work.frame.state === null ? {} : { state: work.frame.state }),
     });
     setTimeout(() => {
       try {
@@ -245,10 +258,19 @@ class Runner {
   }
 
   report(deliveryId: string, outcome: RunOutcome): void {
-    const secret = this.store.load(deliveryId);
-    if (secret === undefined) throw new Error(`no stored secret for delivery ${deliveryId}`);
+    const secret = this.storedSecret(deliveryId);
     this.unanswered.add(deliveryId);
     this.send(Convert.reportFrameToJson({ type: "report", delivery_id: deliveryId, secret, outcome }));
+  }
+
+  checkpoint(deliveryId: string, state: string): void {
+    this.send(Convert.checkpointFrameToJson({ type: "checkpoint", delivery_id: deliveryId, secret: this.storedSecret(deliveryId), state }));
+  }
+
+  private storedSecret(deliveryId: string): string {
+    const secret = this.store.load(deliveryId);
+    if (secret === undefined) throw new Error(`no stored secret for delivery ${deliveryId}`);
+    return secret;
   }
 
   listPending(): string[] {
@@ -286,6 +308,9 @@ for await (const line of lines) {
         break;
       case "report_pending":
         requireRunner(runner).report(command.delivery_id, command.outcome);
+        break;
+      case "checkpoint":
+        requireRunner(runner).checkpoint(command.delivery_id, command.state);
         break;
       case "list_pending":
         emit({ type: "pending", delivery_ids: requireRunner(runner).listPending() });

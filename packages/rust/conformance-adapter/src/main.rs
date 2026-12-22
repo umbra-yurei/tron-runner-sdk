@@ -235,6 +235,8 @@ async fn start(command: StartCommand) -> Result<Runner, ()> {
                         run_id: job.run_id,
                         job_id: job.job_id,
                         job_name: job.job_name,
+                        attempt: None,
+                        state: None,
                         handler_invoked_event_type: HandlerInvokedEventType::HandlerInvoked,
                     });
                     tokio::time::sleep(Duration::from_millis(script.delay_ms.max(0) as u64)).await;
@@ -313,6 +315,7 @@ async fn main() -> ExitCode {
                     fail(error);
                 }
             }
+            AdapterCommandKind::Checkpoint => fail("this SDK adapter does not expose run state"),
             AdapterCommandKind::ListPending => {
                 let (Ok(_), Ok(runner)) = (parse::<ListPendingCommand>(&line), require(&runner)) else {
                     continue;

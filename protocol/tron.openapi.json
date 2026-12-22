@@ -350,6 +350,8 @@
     "/api/jobs": {
       "get": {
         "tags": [],
+        "summary": "List jobs for the acting user context or the verified Cruma key owner.",
+        "description": "Use a Zitadel JWT or a Cruma API key. A nonempty x-api-key takes precedence over Authorization. Otherwise, Bearer cruma_… identifies a key. Keys require effective tron:read and Tron enabled for the checked owner. Only that user's personal jobs or that organization's jobs are returned, regardless of x-cruma-org. Worker credentials are for the runner protocol only.",
         "operationId": "listJobs",
         "parameters": [
           {
@@ -364,7 +366,7 @@
           {
             "name": "x-cruma-org",
             "in": "header",
-            "description": "The organization the caller is acting in. Omit it entirely for personal context. The caller must be an active member of the named organization: a non-member (or a service principal) is refused with 403, and a membership check that cannot be completed with 503.",
+            "description": "Optional acting organization for a user JWT. Ignored for Cruma API keys.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/OrgId"
@@ -399,7 +401,7 @@
             "description": "Unauthenticated"
           },
           "403": {
-            "description": "The caller is not an active member of the organization named by\nX-Cruma-Org, or is a service principal, which gets no organization access",
+            "description": "The caller is not an active member of the organization named by\nX-Cruma-Org, or is a service principal, which gets no organization access. For a key, the response has no body. The key lacks effective read access or Tron is disabled for its owner.",
             "content": {
               "application/json": {
                 "schema": {
@@ -419,7 +421,7 @@
             }
           },
           "503": {
-            "description": "Membership of the named organization could not be determined, so the\nrequest was refused",
+            "description": "Membership of the named organization could not be determined, so the\nrequest was refused. For a key, the response has no body. Key verification or the owner feature check is unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -432,6 +434,12 @@
         "security": [
           {
             "zitadel_bearer": []
+          },
+          {
+            "cruma_api_key": []
+          },
+          {
+            "cruma_key_bearer": []
           }
         ]
       },
@@ -4084,6 +4092,46 @@
           "oidc"
         ]
       },
+      "CheckpointRefusal": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "No delivery with this id belongs to the sending worker API key, or that key is revoked.",
+            "enum": [
+              "unknown_delivery"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The secret does not match the one issued in `accepted`, or the delivery was never accepted, so no secret was issued.",
+            "enum": [
+              "wrong_secret"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "This delivery is no longer the run's accepted delivery: it already reported or failed, the run was retried onto another delivery, or the run has finished. Stop the work; the run's state stays as the current delivery left it.",
+            "enum": [
+              "superseded"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The job does not deliver to exactly one runner (`every_connected` or an advanced mode), so no single delivery owns the run's state.",
+            "enum": [
+              "not_single_runner"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The state is longer than Tron's run-state size limit in bytes. It is refused whole, never truncated.",
+            "enum": [
+              "too_large"
+            ]
+          }
+        ],
+        "description": "Why a run state, sent in `checkpoint` or a final `report`, was not recorded."
+      },
       "ConnectedSessionIdentity": {
         "type": "object",
         "description": "What a connected runner announced about itself. Every field is the\nrunner's own claim and optional; a runner that never announced has none.",
@@ -6259,6 +6307,21 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run's opaque state, as last recorded by the runner that holds it;\none value shared by every attempt of the run. Tron stores it verbatim\nand never interprets it. Absent until a runner records one; never on\npublic job pages."
+          },
+          "state_updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When `state` was last recorded. Present exactly when `state` is."
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus"
@@ -8463,10 +8526,48 @@
                 "type": "string",
                 "description": "The secret from the `accepted` frame for this delivery."
               },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional final run state, recorded under the same rules as\n`checkpoint` before the result. A state Tron refuses never loses\nthe result: the report is still recorded and `report_recorded`\nnames why the state was not. Omitted leaves the run's state as it\nis."
+              },
               "type": {
                 "type": "string",
                 "enum": [
                   "report"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Records the run's state while an accepted delivery runs, so a retry of\nthe run (on this or another runner) resumes from it. The state is\nopaque to Tron: stored byte for byte, never parsed, shown read-only to\nthe job's owner; never put secrets in it. Each checkpoint replaces the\nprevious state. Only a `one_runner` job's currently accepted delivery\nmay checkpoint. Tron answers `checkpoint_recorded` once the state is\nstored, or `checkpoint_refused`.",
+            "required": [
+              "delivery_id",
+              "secret",
+              "state",
+              "type"
+            ],
+            "properties": {
+              "delivery_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The `delivery_id` from the `work` frame."
+              },
+              "secret": {
+                "type": "string",
+                "description": "The secret from the `accepted` frame for this delivery."
+              },
+              "state": {
+                "type": "string",
+                "description": "The run's new state, within Tron's run-state size limit in bytes.\nA longer state is refused whole, never truncated."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "checkpoint"
                 ]
               }
             }
@@ -8616,6 +8717,10 @@
                 "format": "date-time",
                 "description": "`accept` must arrive by this time. It is the push time plus the\njob's delivery timeout."
               },
+              "attempt": {
+                "$ref": "#/components/schemas/DeliveryAttempt",
+                "description": "Which attempt of the run this delivery is: 1 for the first push,\n2 for its first retry, and so on. Omitted means 1."
+              },
               "delivery_id": {
                 "type": "string",
                 "format": "uuid",
@@ -8643,6 +8748,13 @@
                 "type": "string",
                 "format": "date-time",
                 "description": "When the run was due."
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The run's state as last recorded by `checkpoint` or a final\n`report`, shared by every attempt of the run. Omitted when the\nrun has no recorded state."
               },
               "type": {
                 "type": "string",
@@ -8722,6 +8834,17 @@
                 "type": "boolean",
                 "description": "True when the report arrived more than the job's lateness\nthreshold after the run's `scheduled_for`. A late report is\nstill recorded."
               },
+              "state_refused": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CheckpointRefusal",
+                    "description": "Present only when the report carried a `state` that Tron did not\nrecord; the result was recorded regardless and the run keeps its\nprevious state."
+                  }
+                ]
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -8752,6 +8875,53 @@
                 "type": "string",
                 "enum": [
                   "report_rejected"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Answers a `checkpoint` whose state Tron has stored.",
+            "required": [
+              "delivery_id",
+              "type"
+            ],
+            "properties": {
+              "delivery_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The checkpointing delivery."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "checkpoint_recorded"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Answers a `checkpoint` Tron did not store. The run keeps its previous\nstate.",
+            "required": [
+              "delivery_id",
+              "reason",
+              "type"
+            ],
+            "properties": {
+              "delivery_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The delivery named in the checkpoint."
+              },
+              "reason": {
+                "$ref": "#/components/schemas/CheckpointRefusal",
+                "description": "Why it was refused."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "checkpoint_refused"
                 ]
               }
             }
@@ -9518,6 +9688,16 @@
       }
     },
     "securitySchemes": {
+      "cruma_api_key": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key"
+      },
+      "cruma_key_bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Cruma API key starting with cruma_"
+      },
       "zitadel_bearer": {
         "type": "http",
         "scheme": "bearer",

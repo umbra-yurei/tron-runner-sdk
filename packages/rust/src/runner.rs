@@ -354,6 +354,7 @@ pub(crate) fn report_frame(delivery_id: &str, secret: String, result: &JobResult
         delivery_id: delivery_id.to_owned(),
         outcome,
         secret,
+        state: None,
         report_frame_type: ReportFrameType::Report,
     }
 }

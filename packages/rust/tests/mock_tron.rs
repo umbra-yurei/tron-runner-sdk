@@ -4,7 +4,8 @@ use cruma_tron_runner::{
     protocol::{
         AcceptFrame, AcceptRefusal, AcceptRefusedEventType, AcceptRefusedFrame, AcceptedFrame, AcceptedFrameType, AnnounceFrame,
         AnnouncedFrame, AnnouncedFrameType, AuthenticateFrame, AuthenticatedFrame, AuthenticatedFrameType, AuthenticationFailedFrame,
-        AuthenticationFailedFrameType, ProtocolErrorFrame, ProtocolErrorFrameType, ProtocolViolation, ReportFrame, ReportRecordedEventType,
+        AuthenticationFailedFrameType, CheckpointRecordedEventType, CheckpointRecordedFrame, CheckpointRefusal, CheckpointRefusedEventType,
+        CheckpointRefusedFrame, ProtocolErrorFrame, ProtocolErrorFrameType, ProtocolViolation, ReportFrame, ReportRecordedEventType,
         ReportRecordedFrame, RunnerFrameKind, RunnerFrameTag, RunnerProtocolVersion, WorkFrame, WorkFrameType,
     },
     Backoff, Endpoint, Error, Event, FileSecretStore, Runner, SecretStore, SDK_VERSION,
@@ -78,12 +79,14 @@ async fn welcome(listener: &TcpListener) -> (Server, AnnounceFrame) {
 fn work(handler_key: &str) -> WorkFrame {
     WorkFrame {
         accept_deadline: "2026-01-02T03:04:35Z".into(),
+        attempt: None,
         delivery_id: DELIVERY.into(),
         handler_key: handler_key.into(),
         job_id: "job".into(),
         job_name: "nightly".into(),
         run_id: "run".into(),
         scheduled_for: "2026-01-02T03:04:05Z".into(),
+        state: None,
         work_frame_type: WorkFrameType::Work,
     }
 }
@@ -215,6 +218,7 @@ async fn announces_accepts_persists_reports_and_drains() {
             &ReportRecordedFrame {
                 delivery_id: DELIVERY.into(),
                 late: false,
+                state_refused: None,
                 report_recorded_frame_type: ReportRecordedEventType::ReportRecorded,
             },
         )
@@ -256,6 +260,72 @@ async fn an_err_outcome_is_reported_as_err() {
         .await;
         let report: ReportFrame = receive_as(&mut server, RunnerFrameKind::Report).await;
         assert_eq!((report.outcome.ok, report.outcome.err.as_deref()), (None, Some("it broke")));
+    })
+    .await
+}
+
+/// What a Tron with run state may send an SDK without it: a retry's `work` carries `attempt` and `state`, and an answer to a
+/// checkpoint the SDK never sent is an error that costs the connection nothing.
+#[tokio::test]
+async fn run_state_frames_are_tolerated_without_run_state_support() {
+    support::within(async move {
+        let (listener, endpoint) = listen().await;
+        let directory = tempfile::tempdir().unwrap();
+        let (callback, mut events) = events();
+        let runner = tokio::spawn(
+            Runner::builder(endpoint, "token")
+                .secret_store(FileSecretStore::new(directory.path()).unwrap())
+                .on_event(callback)
+                .on("nightly", |_| async { Ok("resumed".to_owned()) })
+                .connect(),
+        );
+        let (mut server, _) = welcome(&listener).await;
+        let _runner = runner.await.unwrap().unwrap();
+        assert!(matches!(next_event(&mut events).await, Event::Connected { .. }));
+
+        send(
+            &mut server,
+            &CheckpointRecordedFrame {
+                delivery_id: DELIVERY.into(),
+                checkpoint_recorded_frame_type: CheckpointRecordedEventType::CheckpointRecorded,
+            },
+        )
+        .await;
+        send(
+            &mut server,
+            &CheckpointRefusedFrame {
+                delivery_id: DELIVERY.into(),
+                reason: CheckpointRefusal::Superseded,
+                checkpoint_refused_frame_type: CheckpointRefusedEventType::CheckpointRefused,
+            },
+        )
+        .await;
+        for _ in 0..2 {
+            assert!(matches!(next_event(&mut events).await, Event::Error(Error::UnexpectedFrame(_))));
+        }
+
+        send(
+            &mut server,
+            &WorkFrame {
+                attempt: Some(2),
+                state: Some("page 4 of 9".into()),
+                ..work("nightly")
+            },
+        )
+        .await;
+        let _: AcceptFrame = receive_as(&mut server, RunnerFrameKind::Accept).await;
+        send(
+            &mut server,
+            &AcceptedFrame {
+                delivery_id: DELIVERY.into(),
+                secret: "the-secret".into(),
+                accepted_frame_type: AcceptedFrameType::Accepted,
+            },
+        )
+        .await;
+        let report: ReportFrame = receive_as(&mut server, RunnerFrameKind::Report).await;
+        assert_eq!(report.outcome.ok.as_deref(), Some("resumed"));
+        assert_eq!(report.state, None);
     })
     .await
 }
@@ -508,6 +578,7 @@ async fn each_delivery_is_routed_to_the_handler_registered_for_its_key() {
                 &ReportRecordedFrame {
                     delivery_id: delivery.into(),
                     late: false,
+                    state_refused: None,
                     report_recorded_frame_type: ReportRecordedEventType::ReportRecorded,
                 },
             )
@@ -593,6 +664,7 @@ async fn the_documented_example_runs_a_delivery_and_reports_it() -> Result<(), B
                 &ReportRecordedFrame {
                     delivery_id: DELIVERY.into(),
                     late: false,
+                    state_refused: None,
                     report_recorded_frame_type: ReportRecordedEventType::ReportRecorded,
                 },
             )

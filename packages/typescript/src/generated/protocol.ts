@@ -2,6 +2,15 @@
 // document 0.1.0) and contract/adapter-protocol.schema.json. DO NOT EDIT:
 // change the sources and run `npm run generate`; CI rejects stale output.
 /**
+ * Which attempt of a run's delivery slot a delivery row is. The first push is
+ * attempt 1; each retry is the previous attempt plus one.
+ *
+ * Which attempt of the run the SDK says this delivery is, 1 when Tron named none. Always
+ * written by an adapter that declares the `run_state` capability, omitted by the rest.
+ */
+type DeliveryAttempt = number;
+
+/**
  * Stable, validated name of a runner handler.  Handler keys are durable job
  * configuration, rather than a free-form label inferred from live sessions.
  *
@@ -93,7 +102,7 @@ export interface AdapterCommandTag {
  * The `type` tag of every command the harness sends to an adapter, one JSON object per line
  * on the adapter's standard input.
  */
-export type AdapterCommandKind = "start" | "report_pending" | "list_pending" | "stop";
+export type AdapterCommandKind = "start" | "report_pending" | "checkpoint" | "list_pending" | "stop";
 
 /**
  * A failure outside the typed paths above. Any `error` fails the scenario.
@@ -117,7 +126,7 @@ export interface AdapterEventTag {
  * The `type` tag of every event an adapter writes, one JSON object per line on its standard
  * output.
  */
-export type AdapterEventKind = "ready" | "connected" | "connect_failed" | "handler_invoked" | "delivery_accepted" | "accept_refused" | "unknown_handler" | "report_recorded" | "report_rejected" | "pending" | "stopped" | "error";
+export type AdapterEventKind = "ready" | "connected" | "connect_failed" | "handler_invoked" | "delivery_accepted" | "accept_refused" | "unknown_handler" | "report_recorded" | "report_rejected" | "checkpoint_recorded" | "checkpoint_refused" | "pending" | "stopped" | "error";
 
 /**
  * The contents of conformance/adapters.json.
@@ -159,9 +168,11 @@ export interface AdapterRegistration {
  * run only for adapters that declare it and are reported as skipped by capability for the
  * rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
  * announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
- * SDK can announce a declaration with `manual: true` and no cron expression.
+ * SDK can announce a declaration with `manual: true` and no cron expression. `run_state`:
+ * the SDK gives a handler the run's attempt number and last recorded state, and lets it
+ * checkpoint a new state while the delivery runs.
  */
-export type AdapterCapability = "declarations" | "manual_declarations";
+export type AdapterCapability = "declarations" | "manual_declarations" | "run_state";
 
 /**
  * Optional, at most once per connection, after `authenticated`: declares
@@ -541,6 +552,110 @@ export interface AuthenticationFailedFrame {
 export type AuthenticationFailedFrameType = "authentication_failed";
 
 /**
+ * Record `state` as the run state of a delivery this or an earlier process accepted,
+ * through the SDK's checkpoint call and the secret its store holds for the delivery.
+ * Answered by `checkpoint_recorded`, `checkpoint_refused` or `error`. Only sent to adapters
+ * registered with the `run_state` capability.
+ */
+export interface CheckpointCommand {
+    delivery_id: string;
+    state:       string;
+    type:        CheckpointCommandType;
+}
+
+export type CheckpointCommandType = "checkpoint";
+
+/**
+ * Records the run's state while an accepted delivery runs, so a retry of
+ * the run (on this or another runner) resumes from it. The state is
+ * opaque to Tron: stored byte for byte, never parsed, shown read-only to
+ * the job's owner; never put secrets in it. Each checkpoint replaces the
+ * previous state. Only a `one_runner` job's currently accepted delivery
+ * may checkpoint. Tron answers `checkpoint_recorded` once the state is
+ * stored, or `checkpoint_refused`.
+ */
+export interface CheckpointFrame {
+    /**
+     * The `delivery_id` from the `work` frame.
+     */
+    delivery_id: string;
+    /**
+     * The secret from the `accepted` frame for this delivery.
+     */
+    secret: string;
+    /**
+     * The run's new state, within Tron's run-state size limit in bytes.
+     * A longer state is refused whole, never truncated.
+     */
+    state: string;
+    type:  CheckpointCommandType;
+    [property: string]: any;
+}
+
+/**
+ * The SDK's checkpoint call succeeded: Tron stored the state.
+ */
+export interface CheckpointRecordedEvent {
+    delivery_id: string;
+    type:        CheckpointRecordedEventType;
+}
+
+export type CheckpointRecordedEventType = "checkpoint_recorded";
+
+/**
+ * Answers a `checkpoint` whose state Tron has stored.
+ */
+export interface CheckpointRecordedFrame {
+    /**
+     * The checkpointing delivery.
+     */
+    delivery_id: string;
+    type:        CheckpointRecordedEventType;
+    [property: string]: any;
+}
+
+/**
+ * The SDK's checkpoint call failed with a typed checkpoint-refused error.
+ */
+export interface CheckpointRefusedEvent {
+    delivery_id: string;
+    reason:      CheckpointRefusal;
+    type:        CheckpointRefusedEventType;
+}
+
+/**
+ * Why a run state, sent in `checkpoint` or a final `report`, was not recorded.
+ * unknown_delivery: No delivery with this id belongs to the sending worker API key, or that
+ * key is revoked.
+ * wrong_secret: The secret does not match the one issued in `accepted`, or the delivery was
+ * never accepted, so no secret was issued.
+ * superseded: This delivery is no longer the run's accepted delivery: it already reported
+ * or failed, the run was retried onto another delivery, or the run has finished. Stop the
+ * work; the run's state stays as the current delivery left it.
+ * not_single_runner: The job does not deliver to exactly one runner (`every_connected` or
+ * an advanced mode), so no single delivery owns the run's state.
+ * too_large: The state is longer than Tron's run-state size limit in bytes. It is refused
+ * whole, never truncated.
+ */
+export type CheckpointRefusal = "unknown_delivery" | "wrong_secret" | "superseded" | "not_single_runner" | "too_large";
+
+export type CheckpointRefusedEventType = "checkpoint_refused";
+
+/**
+ * Answers a `checkpoint` Tron did not store. The run keeps its previous
+ * state.
+ */
+export interface CheckpointRefusedFrame {
+    /**
+     * The delivery named in the checkpoint.
+     */
+    delivery_id: string;
+    reason:      CheckpointRefusal;
+    type:        CheckpointRefusedEventType;
+    [property: string]: any;
+}
+
+/**
  * The SDK's connect call failed with a typed error.
  */
 export interface ConnectFailedEvent {
@@ -582,12 +697,22 @@ export type DeliveryAcceptedEventType = "delivery_accepted";
  * A registered handler was called for a delivery.
  */
 export interface HandlerInvokedEvent {
+    /**
+     * Which attempt of the run the SDK says this delivery is, 1 when Tron named none. Always
+     * written by an adapter that declares the `run_state` capability, omitted by the rest.
+     */
+    attempt?:    number;
     delivery_id: string;
     handler_key: string;
     job_id:      string;
     job_name:    string;
     run_id:      string;
-    type:        HandlerInvokedEventType;
+    /**
+     * The run state the SDK gives the handler, exactly as last recorded. Omitted when the run
+     * has none, and by adapters that do not declare the `run_state` capability.
+     */
+    state?: string;
+    type:   HandlerInvokedEventType;
 }
 
 export type HandlerInvokedEventType = "handler_invoked";
@@ -687,6 +812,14 @@ export interface ReportFrame {
      * The secret from the `accepted` frame for this delivery.
      */
     secret: string;
+    /**
+     * Optional final run state, recorded under the same rules as
+     * `checkpoint` before the result. A state Tron refuses never loses
+     * the result: the report is still recorded and `report_recorded`
+     * names why the state was not. Omitted leaves the run's state as it
+     * is.
+     */
+    state?: null | string;
     type:   ReportFrameType;
     [property: string]: any;
 }
@@ -739,8 +872,9 @@ export interface ReportRecordedFrame {
      * threshold after the run's `scheduled_for`. A late report is
      * still recorded.
      */
-    late: boolean;
-    type: ReportRecordedEventType;
+    late:           boolean;
+    state_refused?: CheckpointRefusal | null;
+    type:           ReportRecordedEventType;
     [property: string]: any;
 }
 
@@ -789,7 +923,7 @@ export interface RunnerFrameTag {
 /**
  * The `type` tag of every frame a runner sends.
  */
-export type RunnerFrameKind = "authenticate" | "announce" | "accept" | "report";
+export type RunnerFrameKind = "authenticate" | "announce" | "accept" | "report" | "checkpoint";
 
 /**
  * Just the `type` tag of a frame. Decode this first, then the frame it names.
@@ -802,7 +936,7 @@ export interface ServerFrameTag {
 /**
  * The `type` tag of every frame Tron sends. Decode this first, then the frame it names.
  */
-export type ServerFrameKind = "authenticated" | "announced" | "authentication_failed" | "work" | "accepted" | "accept_refused" | "report_recorded" | "report_rejected" | "protocol_error";
+export type ServerFrameKind = "authenticated" | "announced" | "authentication_failed" | "work" | "accepted" | "accept_refused" | "report_recorded" | "report_rejected" | "checkpoint_recorded" | "checkpoint_refused" | "protocol_error";
 
 /**
  * Connect, authenticate and announce, then deliver work to the scripted handlers. Answered
@@ -913,6 +1047,7 @@ export interface WorkFrame {
      * job's delivery timeout.
      */
     accept_deadline: string;
+    attempt?:        number;
     /**
      * Names this delivery; echo it in `accept` and `report`.
      */
@@ -934,7 +1069,13 @@ export interface WorkFrame {
      * When the run was due.
      */
     scheduled_for: string;
-    type:          WorkFrameType;
+    /**
+     * The run's state as last recorded by `checkpoint` or a final
+     * `report`, shared by every attempt of the run. Omitted when the
+     * run has no recorded state.
+     */
+    state?: null | string;
+    type:   WorkFrameType;
     [property: string]: any;
 }
 
@@ -1087,6 +1228,62 @@ export class Convert {
         return JSON.stringify(uncast(value, r("AuthenticationFailedFrame")), null, 2);
     }
 
+    public static toCheckpointCommand(json: string): CheckpointCommand {
+        return cast(JSON.parse(json), r("CheckpointCommand"));
+    }
+
+    public static checkpointCommandToJson(value: CheckpointCommand): string {
+        return JSON.stringify(uncast(value, r("CheckpointCommand")), null, 2);
+    }
+
+    public static toCheckpointFrame(json: string): CheckpointFrame {
+        return cast(JSON.parse(json), r("CheckpointFrame"));
+    }
+
+    public static checkpointFrameToJson(value: CheckpointFrame): string {
+        return JSON.stringify(uncast(value, r("CheckpointFrame")), null, 2);
+    }
+
+    public static toCheckpointRecordedEvent(json: string): CheckpointRecordedEvent {
+        return cast(JSON.parse(json), r("CheckpointRecordedEvent"));
+    }
+
+    public static checkpointRecordedEventToJson(value: CheckpointRecordedEvent): string {
+        return JSON.stringify(uncast(value, r("CheckpointRecordedEvent")), null, 2);
+    }
+
+    public static toCheckpointRecordedFrame(json: string): CheckpointRecordedFrame {
+        return cast(JSON.parse(json), r("CheckpointRecordedFrame"));
+    }
+
+    public static checkpointRecordedFrameToJson(value: CheckpointRecordedFrame): string {
+        return JSON.stringify(uncast(value, r("CheckpointRecordedFrame")), null, 2);
+    }
+
+    public static toCheckpointRefusal(json: string): CheckpointRefusal {
+        return cast(JSON.parse(json), r("CheckpointRefusal"));
+    }
+
+    public static checkpointRefusalToJson(value: CheckpointRefusal): string {
+        return JSON.stringify(uncast(value, r("CheckpointRefusal")), null, 2);
+    }
+
+    public static toCheckpointRefusedEvent(json: string): CheckpointRefusedEvent {
+        return cast(JSON.parse(json), r("CheckpointRefusedEvent"));
+    }
+
+    public static checkpointRefusedEventToJson(value: CheckpointRefusedEvent): string {
+        return JSON.stringify(uncast(value, r("CheckpointRefusedEvent")), null, 2);
+    }
+
+    public static toCheckpointRefusedFrame(json: string): CheckpointRefusedFrame {
+        return cast(JSON.parse(json), r("CheckpointRefusedFrame"));
+    }
+
+    public static checkpointRefusedFrameToJson(value: CheckpointRefusedFrame): string {
+        return JSON.stringify(uncast(value, r("CheckpointRefusedFrame")), null, 2);
+    }
+
     public static toConnectFailedEvent(json: string): ConnectFailedEvent {
         return cast(JSON.parse(json), r("ConnectFailedEvent"));
     }
@@ -1125,6 +1322,14 @@ export class Convert {
 
     public static deliveryAcceptedEventToJson(value: DeliveryAcceptedEvent): string {
         return JSON.stringify(uncast(value, r("DeliveryAcceptedEvent")), null, 2);
+    }
+
+    public static toDeliveryAttempt(json: string): number {
+        return cast(JSON.parse(json), 0);
+    }
+
+    public static deliveryAttemptToJson(value: number): string {
+        return JSON.stringify(uncast(value, 0), null, 2);
     }
 
     public static toHandlerInvokedEvent(json: string): HandlerInvokedEvent {
@@ -1764,6 +1969,35 @@ const typeMap: any = {
     "AuthenticationFailedFrame": o([
         { json: "type", js: "type", typ: r("AuthenticationFailedFrameType") },
     ], "any"),
+    "CheckpointCommand": o([
+        { json: "delivery_id", js: "delivery_id", typ: "" },
+        { json: "state", js: "state", typ: "" },
+        { json: "type", js: "type", typ: r("CheckpointCommandType") },
+    ], false),
+    "CheckpointFrame": o([
+        { json: "delivery_id", js: "delivery_id", typ: "" },
+        { json: "secret", js: "secret", typ: "" },
+        { json: "state", js: "state", typ: "" },
+        { json: "type", js: "type", typ: r("CheckpointCommandType") },
+    ], "any"),
+    "CheckpointRecordedEvent": o([
+        { json: "delivery_id", js: "delivery_id", typ: "" },
+        { json: "type", js: "type", typ: r("CheckpointRecordedEventType") },
+    ], false),
+    "CheckpointRecordedFrame": o([
+        { json: "delivery_id", js: "delivery_id", typ: "" },
+        { json: "type", js: "type", typ: r("CheckpointRecordedEventType") },
+    ], "any"),
+    "CheckpointRefusedEvent": o([
+        { json: "delivery_id", js: "delivery_id", typ: "" },
+        { json: "reason", js: "reason", typ: r("CheckpointRefusal") },
+        { json: "type", js: "type", typ: r("CheckpointRefusedEventType") },
+    ], false),
+    "CheckpointRefusedFrame": o([
+        { json: "delivery_id", js: "delivery_id", typ: "" },
+        { json: "reason", js: "reason", typ: r("CheckpointRefusal") },
+        { json: "type", js: "type", typ: r("CheckpointRefusedEventType") },
+    ], "any"),
     "ConnectFailedEvent": o([
         { json: "reason", js: "reason", typ: r("ConnectFailure") },
         { json: "type", js: "type", typ: r("ConnectFailedEventType") },
@@ -1777,11 +2011,13 @@ const typeMap: any = {
         { json: "type", js: "type", typ: r("DeliveryAcceptedEventType") },
     ], false),
     "HandlerInvokedEvent": o([
+        { json: "attempt", js: "attempt", typ: u(undefined, 0) },
         { json: "delivery_id", js: "delivery_id", typ: "" },
         { json: "handler_key", js: "handler_key", typ: "" },
         { json: "job_id", js: "job_id", typ: "" },
         { json: "job_name", js: "job_name", typ: "" },
         { json: "run_id", js: "run_id", typ: "" },
+        { json: "state", js: "state", typ: u(undefined, "") },
         { json: "type", js: "type", typ: r("HandlerInvokedEventType") },
     ], false),
     "JobDeliveryMode": o([
@@ -1813,6 +2049,7 @@ const typeMap: any = {
         { json: "delivery_id", js: "delivery_id", typ: "" },
         { json: "outcome", js: "outcome", typ: r("RunOutcome") },
         { json: "secret", js: "secret", typ: "" },
+        { json: "state", js: "state", typ: u(undefined, u(null, "")) },
         { json: "type", js: "type", typ: r("ReportFrameType") },
     ], "any"),
     "RunOutcome": o([
@@ -1832,6 +2069,7 @@ const typeMap: any = {
     "ReportRecordedFrame": o([
         { json: "delivery_id", js: "delivery_id", typ: "" },
         { json: "late", js: "late", typ: true },
+        { json: "state_refused", js: "state_refused", typ: u(undefined, u(r("CheckpointRefusal"), null)) },
         { json: "type", js: "type", typ: r("ReportRecordedEventType") },
     ], "any"),
     "ReportRejectedEvent": o([
@@ -1885,12 +2123,14 @@ const typeMap: any = {
     ], false),
     "WorkFrame": o([
         { json: "accept_deadline", js: "accept_deadline", typ: "" },
+        { json: "attempt", js: "attempt", typ: u(undefined, 0) },
         { json: "delivery_id", js: "delivery_id", typ: "" },
         { json: "handler_key", js: "handler_key", typ: "" },
         { json: "job_id", js: "job_id", typ: "" },
         { json: "job_name", js: "job_name", typ: "" },
         { json: "run_id", js: "run_id", typ: "" },
         { json: "scheduled_for", js: "scheduled_for", typ: "" },
+        { json: "state", js: "state", typ: u(undefined, u(null, "")) },
         { json: "type", js: "type", typ: r("WorkFrameType") },
     ], "any"),
     "AcceptFrameType": [
@@ -1908,6 +2148,7 @@ const typeMap: any = {
         "accepted",
     ],
     "AdapterCommandKind": [
+        "checkpoint",
         "list_pending",
         "report_pending",
         "start",
@@ -1918,6 +2159,8 @@ const typeMap: any = {
     ],
     "AdapterEventKind": [
         "accept_refused",
+        "checkpoint_recorded",
+        "checkpoint_refused",
         "connect_failed",
         "connected",
         "delivery_accepted",
@@ -1933,6 +2176,7 @@ const typeMap: any = {
     "AdapterCapability": [
         "declarations",
         "manual_declarations",
+        "run_state",
     ],
     "Mode": [
         "advanced_at_least",
@@ -1996,6 +2240,22 @@ const typeMap: any = {
     "AuthenticationFailedFrameType": [
         "authentication_failed",
     ],
+    "CheckpointCommandType": [
+        "checkpoint",
+    ],
+    "CheckpointRecordedEventType": [
+        "checkpoint_recorded",
+    ],
+    "CheckpointRefusal": [
+        "not_single_runner",
+        "superseded",
+        "too_large",
+        "unknown_delivery",
+        "wrong_secret",
+    ],
+    "CheckpointRefusedEventType": [
+        "checkpoint_refused",
+    ],
     "ConnectFailure": [
         "announcement_rejected",
         "authentication_failed",
@@ -2053,6 +2313,7 @@ const typeMap: any = {
         "accept",
         "announce",
         "authenticate",
+        "checkpoint",
         "report",
     ],
     "ServerFrameKind": [
@@ -2061,6 +2322,8 @@ const typeMap: any = {
         "announced",
         "authenticated",
         "authentication_failed",
+        "checkpoint_recorded",
+        "checkpoint_refused",
         "protocol_error",
         "report_recorded",
         "report_rejected",

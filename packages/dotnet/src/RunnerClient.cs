@@ -530,6 +530,11 @@ public sealed class RunnerClient : IAsyncDisposable
                 var rejected = ReportRejectedFrame.FromJson(text);
                 CompleteReport(rejected.DeliveryId, waiter => waiter.TrySetException(new ReportRejectedException(rejected.DeliveryId, rejected.Reason)));
                 break;
+            case ServerFrameKindEnum.CheckpointRecorded:
+            case ServerFrameKindEnum.CheckpointRefused:
+                // This SDK sends no checkpoint, so nothing awaits an answer to one.
+                Fault(new InvalidDataException($"Tron sent {kind} for a checkpoint never sent"));
+                break;
         }
     }
 

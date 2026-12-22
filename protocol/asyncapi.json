@@ -10,7 +10,7 @@
     "runners": {
       "address": "/api/runners/ws",
       "title": "Runner WebSocket",
-      "description": "Frames are JSON text frames, each an object whose `type` names the frame. A runner authenticates (see the `worker_api_key` scheme), may `announce` its handlers and capacity once, receives `work`, replies at once with `accept`, and finally sends one `report` carrying the one-time secret from `accepted`. A report may arrive on a different connection with the same worker API key than the one that accepted. Tron keeps a limited number of bytes of the report's result message (the Runners page states the limit): a longer message is cut at a character boundary and ends with the text \" [truncated by Tron]\", and the report is still recorded.\n\nDelivery modes decide how deliveries of one run relate. For `one_runner` jobs one delivery per run wins: simultaneous accepts race under the run lock, exactly one gets `accepted` and every other delivery's `accept` is answered `accept_refused` with reason `already_resolved`. For `every_connected`, `advanced_at_most` and `advanced_at_least` jobs several sessions receive a delivery; each delivery is accepted and reported independently, no accept is refused because another runner accepted, and the job's delivery mode decides how many successful outcomes make the run succeed.\n\nRefusals and rejections are closed sets: `accept_refused` carries an `AcceptRefusal`, `report_rejected` a `ReportRejection` and `protocol_error` a `ProtocolViolation`, each published with a description per value. Tron sends no free-text error.",
+      "description": "Frames are JSON text frames, each an object whose `type` names the frame. A runner authenticates (see the `worker_api_key` scheme), may `announce` its handlers and capacity once, receives `work`, replies at once with `accept`, and finally sends one `report` carrying the one-time secret from `accepted`. A report may arrive on a different connection with the same worker API key than the one that accepted. Tron keeps a limited number of bytes of the report's result message (the Runners page states the limit): a longer message is cut at a character boundary and ends with the text \" [truncated by Tron]\", and the report is still recorded.\n\nDelivery modes decide how deliveries of one run relate. For `one_runner` jobs one delivery per run wins: simultaneous accepts race under the run lock, exactly one gets `accepted` and every other delivery's `accept` is answered `accept_refused` with reason `already_resolved`. For `every_connected`, `advanced_at_most` and `advanced_at_least` jobs several sessions receive a delivery; each delivery is accepted and reported independently, no accept is refused because another runner accepted, and the job's delivery mode decides how many successful outcomes make the run succeed.\n\nRun state. A run of a `one_runner` job can carry a state that survives retries: while its accepted delivery runs, the runner may send `checkpoint` (with the delivery's secret) any number of times, each replacing the run's state, and its `report` may carry a final state. Tron answers `checkpoint_recorded` only once the state is stored, or `checkpoint_refused`. Every `work` frame states which attempt of the run it is and, when the run has one, the last recorded state, so a retry on any runner resumes where the previous attempt left off. A delivery that is no longer the run's accepted one (it reported or failed, or the run was retried onto another delivery or finished) can no longer write the state. The state is opaque to Tron, stored byte for byte up to a size limit and refused whole beyond it, never truncated, and shown read-only to the job's owner: never put secrets in it. A refused final state never loses the result: the report is still recorded and `report_recorded` names why the state was not.\n\nRefusals and rejections are closed sets: `accept_refused` carries an `AcceptRefusal`, `report_rejected` a `ReportRejection`, `checkpoint_refused` a `CheckpointRefusal` and `protocol_error` a `ProtocolViolation`, each published with a description per value. Tron sends no free-text error.",
       "messages": {
         "accept": {
           "name": "accept",
@@ -84,13 +84,40 @@
             "$ref": "#/components/schemas/ServerMessage/oneOf/2"
           }
         },
+        "checkpoint": {
+          "name": "checkpoint",
+          "title": "checkpoint",
+          "description": "Records the run's state while an accepted delivery runs, so a retry of\nthe run (on this or another runner) resumes from it. The state is\nopaque to Tron: stored byte for byte, never parsed, shown read-only to\nthe job's owner; never put secrets in it. Each checkpoint replaces the\nprevious state. Only a `one_runner` job's currently accepted delivery\nmay checkpoint. Tron answers `checkpoint_recorded` once the state is\nstored, or `checkpoint_refused`.",
+          "contentType": "application/json",
+          "payload": {
+            "$ref": "#/components/schemas/RunnerMessage/oneOf/4"
+          }
+        },
+        "checkpoint_recorded": {
+          "name": "checkpoint_recorded",
+          "title": "checkpoint_recorded",
+          "description": "Answers a `checkpoint` whose state Tron has stored.",
+          "contentType": "application/json",
+          "payload": {
+            "$ref": "#/components/schemas/ServerMessage/oneOf/8"
+          }
+        },
+        "checkpoint_refused": {
+          "name": "checkpoint_refused",
+          "title": "checkpoint_refused",
+          "description": "Answers a `checkpoint` Tron did not store. The run keeps its previous\nstate.",
+          "contentType": "application/json",
+          "payload": {
+            "$ref": "#/components/schemas/ServerMessage/oneOf/9"
+          }
+        },
         "protocol_error": {
           "name": "protocol_error",
           "title": "protocol_error",
           "description": "An authenticated runner sent a frame the protocol does not allow. The\nconnection stays open.",
           "contentType": "application/json",
           "payload": {
-            "$ref": "#/components/schemas/ServerMessage/oneOf/8"
+            "$ref": "#/components/schemas/ServerMessage/oneOf/10"
           }
         },
         "report": {
@@ -163,6 +190,9 @@
         },
         {
           "$ref": "#/channels/runners/messages/report"
+        },
+        {
+          "$ref": "#/channels/runners/messages/checkpoint"
         }
       ]
     },
@@ -204,6 +234,12 @@
           "$ref": "#/channels/runners/messages/report_rejected"
         },
         {
+          "$ref": "#/channels/runners/messages/checkpoint_recorded"
+        },
+        {
+          "$ref": "#/channels/runners/messages/checkpoint_refused"
+        },
+        {
           "$ref": "#/channels/runners/messages/protocol_error"
         }
       ]
@@ -237,6 +273,46 @@
         ],
         "description": "Why `accept` was refused."
       },
+      "CheckpointRefusal": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "No delivery with this id belongs to the sending worker API key, or that key is revoked.",
+            "enum": [
+              "unknown_delivery"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The secret does not match the one issued in `accepted`, or the delivery was never accepted, so no secret was issued.",
+            "enum": [
+              "wrong_secret"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "This delivery is no longer the run's accepted delivery: it already reported or failed, the run was retried onto another delivery, or the run has finished. Stop the work; the run's state stays as the current delivery left it.",
+            "enum": [
+              "superseded"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The job does not deliver to exactly one runner (`every_connected` or an advanced mode), so no single delivery owns the run's state.",
+            "enum": [
+              "not_single_runner"
+            ]
+          },
+          {
+            "type": "string",
+            "description": "The state is longer than Tron's run-state size limit in bytes. It is refused whole, never truncated.",
+            "enum": [
+              "too_large"
+            ]
+          }
+        ],
+        "description": "Why a run state, sent in `checkpoint` or a final `report`, was not recorded."
+      },
       "DeclaredVersion": {
         "type": "object",
         "description": "One declaration of a job, identified by its hash, and the versions of a\nrunner that announced it.",
@@ -264,6 +340,11 @@
           }
         },
         "additionalProperties": false
+      },
+      "DeliveryAttempt": {
+        "type": "integer",
+        "format": "int32",
+        "description": "Which attempt of a run's delivery slot a delivery row is. The first push is\nattempt 1; each retry is the previous attempt plus one."
       },
       "JobDeclaration": {
         "type": "object",
@@ -1075,10 +1156,48 @@
                 "type": "string",
                 "description": "The secret from the `accepted` frame for this delivery."
               },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional final run state, recorded under the same rules as\n`checkpoint` before the result. A state Tron refuses never loses\nthe result: the report is still recorded and `report_recorded`\nnames why the state was not. Omitted leaves the run's state as it\nis."
+              },
               "type": {
                 "type": "string",
                 "enum": [
                   "report"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Records the run's state while an accepted delivery runs, so a retry of\nthe run (on this or another runner) resumes from it. The state is\nopaque to Tron: stored byte for byte, never parsed, shown read-only to\nthe job's owner; never put secrets in it. Each checkpoint replaces the\nprevious state. Only a `one_runner` job's currently accepted delivery\nmay checkpoint. Tron answers `checkpoint_recorded` once the state is\nstored, or `checkpoint_refused`.",
+            "required": [
+              "delivery_id",
+              "secret",
+              "state",
+              "type"
+            ],
+            "properties": {
+              "delivery_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The `delivery_id` from the `work` frame."
+              },
+              "secret": {
+                "type": "string",
+                "description": "The secret from the `accepted` frame for this delivery."
+              },
+              "state": {
+                "type": "string",
+                "description": "The run's new state, within Tron's run-state size limit in bytes.\nA longer state is refused whole, never truncated."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "checkpoint"
                 ]
               }
             }
@@ -1178,6 +1297,10 @@
                 "format": "date-time",
                 "description": "`accept` must arrive by this time. It is the push time plus the\njob's delivery timeout."
               },
+              "attempt": {
+                "$ref": "#/components/schemas/DeliveryAttempt",
+                "description": "Which attempt of the run this delivery is: 1 for the first push,\n2 for its first retry, and so on. Omitted means 1."
+              },
               "delivery_id": {
                 "type": "string",
                 "format": "uuid",
@@ -1205,6 +1328,13 @@
                 "type": "string",
                 "format": "date-time",
                 "description": "When the run was due."
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The run's state as last recorded by `checkpoint` or a final\n`report`, shared by every attempt of the run. Omitted when the\nrun has no recorded state."
               },
               "type": {
                 "type": "string",
@@ -1284,6 +1414,17 @@
                 "type": "boolean",
                 "description": "True when the report arrived more than the job's lateness\nthreshold after the run's `scheduled_for`. A late report is\nstill recorded."
               },
+              "state_refused": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CheckpointRefusal",
+                    "description": "Present only when the report carried a `state` that Tron did not\nrecord; the result was recorded regardless and the run keeps its\nprevious state."
+                  }
+                ]
+              },
               "type": {
                 "type": "string",
                 "enum": [
@@ -1314,6 +1455,53 @@
                 "type": "string",
                 "enum": [
                   "report_rejected"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Answers a `checkpoint` whose state Tron has stored.",
+            "required": [
+              "delivery_id",
+              "type"
+            ],
+            "properties": {
+              "delivery_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The checkpointing delivery."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "checkpoint_recorded"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Answers a `checkpoint` Tron did not store. The run keeps its previous\nstate.",
+            "required": [
+              "delivery_id",
+              "reason",
+              "type"
+            ],
+            "properties": {
+              "delivery_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The delivery named in the checkpoint."
+              },
+              "reason": {
+                "$ref": "#/components/schemas/CheckpointRefusal",
+                "description": "Why it was refused."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "checkpoint_refused"
                 ]
               }
             }

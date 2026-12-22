@@ -185,6 +185,76 @@ func (r *AuthenticationFailedFrame) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
+func UnmarshalCheckpointCommand(data []byte) (CheckpointCommand, error) {
+	var r CheckpointCommand
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *CheckpointCommand) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalCheckpointFrame(data []byte) (CheckpointFrame, error) {
+	var r CheckpointFrame
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *CheckpointFrame) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalCheckpointRecordedEvent(data []byte) (CheckpointRecordedEvent, error) {
+	var r CheckpointRecordedEvent
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *CheckpointRecordedEvent) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalCheckpointRecordedFrame(data []byte) (CheckpointRecordedFrame, error) {
+	var r CheckpointRecordedFrame
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *CheckpointRecordedFrame) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalCheckpointRefusal(data []byte) (CheckpointRefusal, error) {
+	var r CheckpointRefusal
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *CheckpointRefusal) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalCheckpointRefusedEvent(data []byte) (CheckpointRefusedEvent, error) {
+	var r CheckpointRefusedEvent
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *CheckpointRefusedEvent) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+func UnmarshalCheckpointRefusedFrame(data []byte) (CheckpointRefusedFrame, error) {
+	var r CheckpointRefusedFrame
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *CheckpointRefusedFrame) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
 func UnmarshalConnectFailedEvent(data []byte) (ConnectFailedEvent, error) {
 	var r ConnectFailedEvent
 	err := json.Unmarshal(data, &r)
@@ -232,6 +302,18 @@ func UnmarshalDeliveryAcceptedEvent(data []byte) (DeliveryAcceptedEvent, error) 
 }
 
 func (r *DeliveryAcceptedEvent) Marshal() ([]byte, error) {
+	return json.Marshal(r)
+}
+
+type DeliveryAttempt int64
+
+func UnmarshalDeliveryAttempt(data []byte) (DeliveryAttempt, error) {
+	var r DeliveryAttempt
+	err := json.Unmarshal(data, &r)
+	return r, err
+}
+
+func (r *DeliveryAttempt) Marshal() ([]byte, error) {
 	return json.Marshal(r)
 }
 
@@ -959,6 +1041,63 @@ type AuthenticationFailedFrame struct {
 	Type AuthenticationFailedFrameType `json:"type"`
 }
 
+// Record `state` as the run state of a delivery this or an earlier process accepted,
+// through the SDK's checkpoint call and the secret its store holds for the delivery.
+// Answered by `checkpoint_recorded`, `checkpoint_refused` or `error`. Only sent to adapters
+// registered with the `run_state` capability.
+type CheckpointCommand struct {
+	DeliveryID string                `json:"delivery_id"`
+	State      string                `json:"state"`
+	Type       CheckpointCommandType `json:"type"`
+}
+
+// Records the run's state while an accepted delivery runs, so a retry of
+// the run (on this or another runner) resumes from it. The state is
+// opaque to Tron: stored byte for byte, never parsed, shown read-only to
+// the job's owner; never put secrets in it. Each checkpoint replaces the
+// previous state. Only a `one_runner` job's currently accepted delivery
+// may checkpoint. Tron answers `checkpoint_recorded` once the state is
+// stored, or `checkpoint_refused`.
+type CheckpointFrame struct {
+	// The `delivery_id` from the `work` frame.
+	DeliveryID                                                          string                `json:"delivery_id"`
+	// The secret from the `accepted` frame for this delivery.
+	Secret                                                              string                `json:"secret"`
+	// The run's new state, within Tron's run-state size limit in bytes.
+	// A longer state is refused whole, never truncated.
+	State                                                               string                `json:"state"`
+	Type                                                                CheckpointCommandType `json:"type"`
+}
+
+// The SDK's checkpoint call succeeded: Tron stored the state.
+type CheckpointRecordedEvent struct {
+	DeliveryID string                      `json:"delivery_id"`
+	Type       CheckpointRecordedEventType `json:"type"`
+}
+
+// Answers a `checkpoint` whose state Tron has stored.
+type CheckpointRecordedFrame struct {
+	// The checkpointing delivery.
+	DeliveryID                    string                      `json:"delivery_id"`
+	Type                          CheckpointRecordedEventType `json:"type"`
+}
+
+// The SDK's checkpoint call failed with a typed checkpoint-refused error.
+type CheckpointRefusedEvent struct {
+	DeliveryID string                     `json:"delivery_id"`
+	Reason     CheckpointRefusal          `json:"reason"`
+	Type       CheckpointRefusedEventType `json:"type"`
+}
+
+// Answers a `checkpoint` Tron did not store. The run keeps its previous
+// state.
+type CheckpointRefusedFrame struct {
+	// The delivery named in the checkpoint.
+	DeliveryID                              string                     `json:"delivery_id"`
+	Reason                                  CheckpointRefusal          `json:"reason"`
+	Type                                    CheckpointRefusedEventType `json:"type"`
+}
+
 // The SDK's connect call failed with a typed error.
 type ConnectFailedEvent struct {
 	Reason ConnectFailure         `json:"reason"`
@@ -980,12 +1119,18 @@ type DeliveryAcceptedEvent struct {
 
 // A registered handler was called for a delivery.
 type HandlerInvokedEvent struct {
-	DeliveryID string                  `json:"delivery_id"`
-	HandlerKey string                  `json:"handler_key"`
-	JobID      string                  `json:"job_id"`
-	JobName    string                  `json:"job_name"`
-	RunID      string                  `json:"run_id"`
-	Type       HandlerInvokedEventType `json:"type"`
+	// Which attempt of the run the SDK says this delivery is, 1 when Tron named none. Always
+	// written by an adapter that declares the `run_state` capability, omitted by the rest.
+	Attempt                                                                                   *int64                  `json:"attempt,omitempty"`
+	DeliveryID                                                                                string                  `json:"delivery_id"`
+	HandlerKey                                                                                string                  `json:"handler_key"`
+	JobID                                                                                     string                  `json:"job_id"`
+	JobName                                                                                   string                  `json:"job_name"`
+	RunID                                                                                     string                  `json:"run_id"`
+	// The run state the SDK gives the handler, exactly as last recorded. Omitted when the run
+	// has none, and by adapters that do not declare the `run_state` capability.
+	State                                                                                     *string                 `json:"state,omitempty"`
+	Type                                                                                      HandlerInvokedEventType `json:"type"`
 }
 
 // Typed runner delivery contract.  It replaces the legacy fan-out pair so
@@ -1033,11 +1178,17 @@ type ReadyEvent struct {
 // `report_rejected`.
 type ReportFrame struct {
 	// The `delivery_id` from the `work` frame.
-	DeliveryID                                                string          `json:"delivery_id"`
-	Outcome                                                   RunOutcome      `json:"outcome"`
+	DeliveryID                                                          string          `json:"delivery_id"`
+	Outcome                                                             RunOutcome      `json:"outcome"`
 	// The secret from the `accepted` frame for this delivery.
-	Secret                                                    string          `json:"secret"`
-	Type                                                      ReportFrameType `json:"type"`
+	Secret                                                              string          `json:"secret"`
+	// Optional final run state, recorded under the same rules as
+	// `checkpoint` before the result. A state Tron refuses never loses
+	// the result: the report is still recorded and `report_recorded`
+	// names why the state was not. Omitted leaves the run's state as it
+	// is.
+	State                                                               *string         `json:"state,omitempty"`
+	Type                                                                ReportFrameType `json:"type"`
 }
 
 // The result a runner reports: exactly one of `ok` or `err`, each carrying
@@ -1070,6 +1221,7 @@ type ReportRecordedFrame struct {
 	// threshold after the run's `scheduled_for`. A late report is
 	// still recorded.
 	Late                                                          bool                    `json:"late"`
+	StateRefused                                                  *CheckpointRefusal      `json:"state_refused,omitempty"`
 	Type                                                          ReportRecordedEventType `json:"type"`
 }
 
@@ -1163,6 +1315,7 @@ type WorkFrame struct {
 	// `accept` must arrive by this time. It is the push time plus the
 	// job's delivery timeout.
 	AcceptDeadline                                                    string        `json:"accept_deadline"`
+	Attempt                                                           *int64        `json:"attempt,omitempty"`
 	// Names this delivery; echo it in `accept` and `report`.
 	DeliveryID                                                        string        `json:"delivery_id"`
 	HandlerKey                                                        string        `json:"handler_key"`
@@ -1174,6 +1327,10 @@ type WorkFrame struct {
 	RunID                                                             string        `json:"run_id"`
 	// When the run was due.
 	ScheduledFor                                                      string        `json:"scheduled_for"`
+	// The run's state as last recorded by `checkpoint` or a final
+	// `report`, shared by every attempt of the run. Omitted when the
+	// run has no recorded state.
+	State                                                             *string       `json:"state,omitempty"`
 	Type                                                              WorkFrameType `json:"type"`
 }
 
@@ -1217,6 +1374,7 @@ const (
 type AdapterCommandKind string
 
 const (
+	AdapterCommandKindCheckpoint    AdapterCommandKind = "checkpoint"
 	AdapterCommandKindListPending   AdapterCommandKind = "list_pending"
 	AdapterCommandKindReportPending AdapterCommandKind = "report_pending"
 	AdapterCommandKindStart         AdapterCommandKind = "start"
@@ -1234,30 +1392,35 @@ const (
 type AdapterEventKind string
 
 const (
-	AdapterEventKindAcceptRefused    AdapterEventKind = "accept_refused"
-	AdapterEventKindConnectFailed    AdapterEventKind = "connect_failed"
-	AdapterEventKindConnected        AdapterEventKind = "connected"
-	AdapterEventKindDeliveryAccepted AdapterEventKind = "delivery_accepted"
-	AdapterEventKindError            AdapterEventKind = "error"
-	AdapterEventKindHandlerInvoked   AdapterEventKind = "handler_invoked"
-	AdapterEventKindPending          AdapterEventKind = "pending"
-	AdapterEventKindReady            AdapterEventKind = "ready"
-	AdapterEventKindReportRecorded   AdapterEventKind = "report_recorded"
-	AdapterEventKindReportRejected   AdapterEventKind = "report_rejected"
-	AdapterEventKindStopped          AdapterEventKind = "stopped"
-	AdapterEventKindUnknownHandler   AdapterEventKind = "unknown_handler"
+	AdapterEventKindAcceptRefused      AdapterEventKind = "accept_refused"
+	AdapterEventKindCheckpointRecorded AdapterEventKind = "checkpoint_recorded"
+	AdapterEventKindCheckpointRefused  AdapterEventKind = "checkpoint_refused"
+	AdapterEventKindConnectFailed      AdapterEventKind = "connect_failed"
+	AdapterEventKindConnected          AdapterEventKind = "connected"
+	AdapterEventKindDeliveryAccepted   AdapterEventKind = "delivery_accepted"
+	AdapterEventKindError              AdapterEventKind = "error"
+	AdapterEventKindHandlerInvoked     AdapterEventKind = "handler_invoked"
+	AdapterEventKindPending            AdapterEventKind = "pending"
+	AdapterEventKindReady              AdapterEventKind = "ready"
+	AdapterEventKindReportRecorded     AdapterEventKind = "report_recorded"
+	AdapterEventKindReportRejected     AdapterEventKind = "report_rejected"
+	AdapterEventKindStopped            AdapterEventKind = "stopped"
+	AdapterEventKindUnknownHandler     AdapterEventKind = "unknown_handler"
 )
 
 // An optional SDK feature an adapter declares it supports. Scenarios that need a capability
 // run only for adapters that declare it and are reported as skipped by capability for the
 // rest. `declarations`: the SDK takes a scheduled job declaration beside a handler and
 // announces it in `announce.jobs` (`HandlerScript.declaration`). `manual_declarations`: the
-// SDK can announce a declaration with `manual: true` and no cron expression.
+// SDK can announce a declaration with `manual: true` and no cron expression. `run_state`:
+// the SDK gives a handler the run's attempt number and last recorded state, and lets it
+// checkpoint a new state while the delivery runs.
 type AdapterCapability string
 
 const (
 	Declarations       AdapterCapability = "declarations"
 	ManualDeclarations AdapterCapability = "manual_declarations"
+	RunState           AdapterCapability = "run_state"
 )
 
 type Mode string
@@ -1382,6 +1545,46 @@ const (
 	TypeAuthenticationFailed AuthenticationFailedFrameType = "authentication_failed"
 )
 
+type CheckpointCommandType string
+
+const (
+	TypeCheckpoint CheckpointCommandType = "checkpoint"
+)
+
+type CheckpointRecordedEventType string
+
+const (
+	TypeCheckpointRecorded CheckpointRecordedEventType = "checkpoint_recorded"
+)
+
+// Why a run state, sent in `checkpoint` or a final `report`, was not recorded.
+// unknown_delivery: No delivery with this id belongs to the sending worker API key, or that
+// key is revoked.
+// wrong_secret: The secret does not match the one issued in `accepted`, or the delivery was
+// never accepted, so no secret was issued.
+// superseded: This delivery is no longer the run's accepted delivery: it already reported
+// or failed, the run was retried onto another delivery, or the run has finished. Stop the
+// work; the run's state stays as the current delivery left it.
+// not_single_runner: The job does not deliver to exactly one runner (`every_connected` or
+// an advanced mode), so no single delivery owns the run's state.
+// too_large: The state is longer than Tron's run-state size limit in bytes. It is refused
+// whole, never truncated.
+type CheckpointRefusal string
+
+const (
+	CheckpointRefusalUnknownDelivery CheckpointRefusal = "unknown_delivery"
+	CheckpointRefusalWrongSecret     CheckpointRefusal = "wrong_secret"
+	NotSingleRunner                  CheckpointRefusal = "not_single_runner"
+	Superseded                       CheckpointRefusal = "superseded"
+	TooLarge                         CheckpointRefusal = "too_large"
+)
+
+type CheckpointRefusedEventType string
+
+const (
+	TypeCheckpointRefused CheckpointRefusedEventType = "checkpoint_refused"
+)
+
 // Why `start` could not connect: `authentication_failed` (Tron answered
 // `authentication_failed`), `announcement_rejected` (Tron answered `protocol_error` for the
 // announcement) or `unreachable`.
@@ -1493,8 +1696,11 @@ type ReportRejection string
 const (
 	NotInFlight                    ReportRejection = "not_in_flight"
 	ReportRejectionUnknownDelivery ReportRejection = "unknown_delivery"
-	WrongSecret                    ReportRejection = "wrong_secret"
+	ReportRejectionWrongSecret     ReportRejection = "wrong_secret"
 )
+
+// WrongSecret is ReportRejectionWrongSecret under the name earlier releases gave it.
+const WrongSecret = ReportRejectionWrongSecret
 
 type ReportRejectedEventType string
 
@@ -1509,6 +1715,7 @@ const (
 	RunnerFrameKindAccept       RunnerFrameKind = "accept"
 	RunnerFrameKindAnnounce     RunnerFrameKind = "announce"
 	RunnerFrameKindAuthenticate RunnerFrameKind = "authenticate"
+	RunnerFrameKindCheckpoint   RunnerFrameKind = "checkpoint"
 	RunnerFrameKindReport       RunnerFrameKind = "report"
 )
 
@@ -1521,6 +1728,8 @@ const (
 	ServerFrameKindAnnounced            ServerFrameKind = "announced"
 	ServerFrameKindAuthenticated        ServerFrameKind = "authenticated"
 	ServerFrameKindAuthenticationFailed ServerFrameKind = "authentication_failed"
+	ServerFrameKindCheckpointRecorded   ServerFrameKind = "checkpoint_recorded"
+	ServerFrameKindCheckpointRefused    ServerFrameKind = "checkpoint_refused"
 	ServerFrameKindProtocolError        ServerFrameKind = "protocol_error"
 	ServerFrameKindReportRecorded       ServerFrameKind = "report_recorded"
 	ServerFrameKindReportRejected       ServerFrameKind = "report_rejected"

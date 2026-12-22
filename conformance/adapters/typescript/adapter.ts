@@ -208,6 +208,8 @@ for await (const line of createInterface({ input: process.stdin })) {
         });
         break;
       }
+      case "checkpoint":
+        throw new Error("this SDK adapter does not expose run state");
       case "list_pending":
         emit({ type: "pending", delivery_ids: await requireRunner(runner).pendingDeliveries() });
         break;
